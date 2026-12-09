@@ -9,15 +9,18 @@ RUN yarn install
 COPY html/ /app/
 RUN yarn run build
 
-FROM ghcr.io/dtzar/helm-kubectl:3.19.1
+# helm-kubectl 4.3.3 ships helm v4.3.3, kubectl v1.37.3 and yq built on a
+# fixed Go toolchain (>= 1.25.7), resolving CVE-2025-68121 and friends.
+FROM ghcr.io/dtzar/helm-kubectl:4.3.3
 SHELL [ "/bin/bash", "-c" ]
 
 ARG TTYD_VERSION=1.7.8
 
 ENV CFLAGS="-std=gnu89 -Wno-implicit-int"
 
-RUN echo "https://mirrors.aliyun.com/alpine/v3.20/main/" >> /etc/apk/repositories \
+RUN echo "https://mirrors.aliyun.com/alpine/v3.24/main/" >> /etc/apk/repositories \
     && apk update \
+    && apk upgrade --no-cache \
     && apk add wget gcc g++ make bind-tools \
     && apk upgrade libexpat \
     && wget https://ohse.de/uwe/releases/lrzsz-0.12.20.tar.gz \
@@ -37,7 +40,7 @@ RUN echo "https://mirrors.aliyun.com/alpine/v3.20/main/" >> /etc/apk/repositorie
 
 # https://github.com/flpanbin/ttyd/releases/download/1.7.8/ttyd.i686
 RUN ttydArch="$(uname -m)" && echo "Building arch of $ttydArch.." \
-    && curl -LO https://github.com/cloudtty/ttyd/releases/download/$TTYD_VERSION/ttyd.${ttydArch} \
+    && curl -fL --retry 5 --retry-all-errors --retry-delay 3 -O https://github.com/cloudtty/ttyd/releases/download/$TTYD_VERSION/ttyd.${ttydArch} \
     && chmod +x ttyd.${ttydArch} \
     && mv ttyd.${ttydArch} /usr/local/bin/ttyd \
     && which ttyd
