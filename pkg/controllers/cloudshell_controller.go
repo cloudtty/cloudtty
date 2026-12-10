@@ -499,7 +499,7 @@ func (c *Controller) StartupWorkerFor(ctx context.Context, cloudshell *cloudshel
 			klog.ErrorS(err, "Failed to set owner reference for secret", "cloudshell", klog.KObj(cloudshell))
 			return err
 		}
-		if err := c.Client.Create(ctx, secret); err != nil {
+		if err := c.Create(ctx, secret); err != nil {
 			return err
 		}
 		cloudshell.Spec.SecretRef = &cloudshellv1alpha1.LocalSecretReference{
@@ -510,7 +510,7 @@ func (c *Controller) StartupWorkerFor(ctx context.Context, cloudshell *cloudshel
 		}
 	} else {
 		secret := &corev1.Secret{}
-		err := c.Client.Get(ctx, client.ObjectKey{Namespace: cloudshell.Namespace, Name: cloudshell.Spec.SecretRef.Name}, secret)
+		err := c.Get(ctx, client.ObjectKey{Namespace: cloudshell.Namespace, Name: cloudshell.Spec.SecretRef.Name}, secret)
 		if err != nil {
 			return err
 		}
@@ -586,7 +586,7 @@ func (c *Controller) StartupWorker(_ context.Context, cloudshell *cloudshellv1al
 
 func (c *Controller) removeFinalizer(cloudshell *cloudshellv1alpha1.CloudShell) error {
 	if ctrlutil.RemoveFinalizer(cloudshell, CloudshellControllerFinalizer) {
-		return c.Client.Update(context.TODO(), cloudshell)
+		return c.Update(context.TODO(), cloudshell)
 	}
 
 	return nil
@@ -603,7 +603,7 @@ func (c *Controller) ensureCloudShell(_ context.Context, cloudshell *cloudshellv
 	gclient.NewSchema().Default(cloudshell)
 
 	if updated || !reflect.DeepEqual(cloudshell.Spec, older.Spec) {
-		return c.Client.Update(context.TODO(), cloudshell)
+		return c.Update(context.TODO(), cloudshell)
 	}
 
 	return nil
@@ -813,7 +813,7 @@ func (c *Controller) CreateIngressForCloudshell(ctx context.Context, service str
 		return c.Create(ctx, ingress)
 	}
 
-	ingressRule := ingress.Spec.Rules[0].IngressRuleValue.HTTP
+	ingressRule := ingress.Spec.Rules[0].HTTP
 	ingressBackend := networkingv1.IngressBackend{
 		Service: &networkingv1.IngressServiceBackend{
 			Name: service,
@@ -1052,7 +1052,7 @@ func (c *Controller) removeCloudshellRoute(ctx context.Context, cloudshell *clou
 			return err
 		}
 
-		ingressRule := ingress.Spec.Rules[0].IngressRuleValue.HTTP
+		ingressRule := ingress.Spec.Rules[0].HTTP
 		// remove rule from ingress. if the length of ingressRule is zero, delete it directly.
 		newIngressPaths := []networkingv1.HTTPIngressPath{}
 		routePath := SetRouteRulePath(cloudshell)

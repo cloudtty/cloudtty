@@ -111,7 +111,7 @@ type CloudShellSpec struct {
 
 	// UrlArg allow client to send command line arguments in URL (eg: http://localhost:7681?arg=foo&arg=bar)
 	// +optional
-	UrlArg bool `json:"urlArg,omitempty"` //nolint:all
+	UrlArg bool `json:"urlArg,omitempty"`
 
 	// List of environment variables to set in the container.
 	// If it begins with "TTYD", that means it's a parameter configured for ttyd, eg: TTYD_SERVER_BUFFER_SIZE.

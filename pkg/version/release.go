@@ -33,7 +33,7 @@ func (r *ReleaseVersion) FirstMinorRelease() string {
 		return "<nil>"
 	}
 
-	return fmt.Sprintf("v%d.%d.0", r.Version.Major(), r.Version.Minor())
+	return fmt.Sprintf("v%d.%d.0", r.Major(), r.Minor())
 }
 
 // PatchRelease returns the stable version with format "vx.y.z".
@@ -42,5 +42,5 @@ func (r *ReleaseVersion) PatchRelease() string {
 		return "<nil>"
 	}
 
-	return fmt.Sprintf("v%d.%d.%d", r.Version.Major(), r.Version.Minor(), r.Version.Patch())
+	return fmt.Sprintf("v%d.%d.%d", r.Major(), r.Minor(), r.Patch())
 }
