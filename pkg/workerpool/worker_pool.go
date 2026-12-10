@@ -25,7 +25,6 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
 	"github.com/cloudtty/cloudtty/pkg/constants"
@@ -170,16 +169,16 @@ func (w *WorkerPool) processNextCluster() (continued bool) {
 	namespace, name, err := cache.SplitMetaNamespaceKey(key.(string))
 	if err != nil {
 		klog.ErrorS(err, "failed to split pod key", "key", key)
-		return
+		return continued
 	}
 
 	pod, err := w.podLister.Pods(namespace).Get(name)
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
 			klog.ErrorS(err, "failed to get pod from lister", "policy", name)
-			return
+			return continued
 		}
-		return
+		return continued
 	}
 
 	pod = pod.DeepCopy()
@@ -548,7 +547,7 @@ func (w *WorkerPool) CreateServiceFor(_ context.Context, worker *corev1.Pod) err
 	svc.SetLabels(map[string]string{constants.WorkerOwnerLabelKey: worker.Name})
 
 	// set reference for service, once the cloudshell is deleted, the service is else deleted.
-	if err := ctrlutil.SetControllerReference(worker, svc, w.scheme); err != nil {
+	if err := controllerutil.SetControllerReference(worker, svc, w.scheme); err != nil {
 		return err
 	}
 

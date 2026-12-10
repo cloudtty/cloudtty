@@ -145,8 +145,8 @@ func (o *Options) Config() (*config.Config, error) {
 		return nil, err
 	}
 
-	kubeconfig.ContentConfig.AcceptContentTypes = o.ClientConnection.AcceptContentTypes
-	kubeconfig.ContentConfig.ContentType = o.ClientConnection.ContentType
+	kubeconfig.AcceptContentTypes = o.ClientConnection.AcceptContentTypes
+	kubeconfig.ContentType = o.ClientConnection.ContentType
 	kubeconfig.QPS = o.ClientConnection.QPS
 	kubeconfig.Burst = int(o.ClientConnection.Burst)
 
