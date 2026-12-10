@@ -29,12 +29,13 @@ import (
 	"k8s.io/component-base/version/verflag"
 	"k8s.io/klog/v2"
 
+	gatewayinformers "sigs.k8s.io/gateway-api/pkg/client/informers/externalversions"
+
 	"github.com/cloudtty/cloudtty/cmd/app/config"
 	"github.com/cloudtty/cloudtty/cmd/app/options"
 	"github.com/cloudtty/cloudtty/pkg/utils/feature"
 	"github.com/cloudtty/cloudtty/pkg/version"
 	worerkpool "github.com/cloudtty/cloudtty/pkg/workerpool"
-	gatewayinformers "sigs.k8s.io/gateway-api/pkg/client/informers/externalversions"
 )
 
 func init() {

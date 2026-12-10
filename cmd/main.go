@@ -18,10 +18,11 @@ package main
 import (
 	"os"
 
-	"github.com/cloudtty/cloudtty/cmd/app"
 	apiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/component-base/cli"
 	_ "k8s.io/component-base/logs/json/register"
+
+	"github.com/cloudtty/cloudtty/cmd/app"
 )
 
 func main() {
