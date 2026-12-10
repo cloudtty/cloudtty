@@ -56,4 +56,4 @@ formatters:
         clothe-returns: true
     goimports:
       local-prefixes:
-        - github.com/daocloud/amamba
+        - github.com/cloudtty/cloudtty
