@@ -55,4 +55,5 @@ formatters:
         group-params: true
         clothe-returns: true
     goimports:
-      local-prefixes: github.com/daocloud/amamba
+      local-prefixes:
+        - github.com/daocloud/amamba
