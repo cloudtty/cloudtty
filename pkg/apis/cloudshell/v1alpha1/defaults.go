@@ -1,8 +1,9 @@
 package v1alpha1
 
 import (
-	"github.com/cloudtty/cloudtty/pkg/constants"
 	"k8s.io/apimachinery/pkg/runtime"
+
+	"github.com/cloudtty/cloudtty/pkg/constants"
 )
 
 func addDefaultingFuncs(scheme *runtime.Scheme) error {

@@ -34,11 +34,12 @@ import (
 	runtimeclient "sigs.k8s.io/controller-runtime/pkg/client"
 	clientconfig "sigs.k8s.io/controller-runtime/pkg/client/config"
 
+	gatewayclientset "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
+
 	"github.com/cloudtty/cloudtty/cmd/app/config"
 	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
 	"github.com/cloudtty/cloudtty/pkg/generated/clientset/versioned"
 	"github.com/cloudtty/cloudtty/pkg/utils/gclient"
-	gatewayclientset "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 )
 
 const (
@@ -145,8 +146,8 @@ func (o *Options) Config() (*config.Config, error) {
 		return nil, err
 	}
 
-	kubeconfig.ContentConfig.AcceptContentTypes = o.ClientConnection.AcceptContentTypes
-	kubeconfig.ContentConfig.ContentType = o.ClientConnection.ContentType
+	kubeconfig.AcceptContentTypes = o.ClientConnection.AcceptContentTypes
+	kubeconfig.ContentType = o.ClientConnection.ContentType
 	kubeconfig.QPS = o.ClientConnection.QPS
 	kubeconfig.Burst = int(o.ClientConnection.Burst)
 

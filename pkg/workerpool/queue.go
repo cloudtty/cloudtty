@@ -45,8 +45,8 @@ func (s set) delete(item t) {
 }
 
 func (q *Type) Add(item interface{}) {
-	q.RWMutex.Lock()
-	defer q.RWMutex.Unlock()
+	q.Lock()
+	defer q.Unlock()
 
 	if q.dirty.has(item) {
 		return
@@ -57,14 +57,14 @@ func (q *Type) Add(item interface{}) {
 }
 
 func (q *Type) Len() int {
-	q.RWMutex.RLock()
-	defer q.RWMutex.RUnlock()
+	q.RLock()
+	defer q.RUnlock()
 	return len(q.queue)
 }
 
 func (q *Type) Get() interface{} {
-	q.RWMutex.Lock()
-	defer q.RWMutex.Unlock()
+	q.Lock()
+	defer q.Unlock()
 
 	if len(q.queue) == 0 {
 		return nil
@@ -80,8 +80,8 @@ func (q *Type) Get() interface{} {
 }
 
 func (q *Type) Remove(item interface{}) {
-	q.RWMutex.Lock()
-	defer q.RWMutex.Unlock()
+	q.Lock()
+	defer q.Unlock()
 
 	if len(q.queue) == 0 {
 		return
@@ -102,15 +102,15 @@ func (q *Type) Remove(item interface{}) {
 }
 
 func (q *Type) Has(item interface{}) bool {
-	q.RWMutex.RLock()
-	defer q.RWMutex.RUnlock()
+	q.RLock()
+	defer q.RUnlock()
 
 	return q.dirty.has(item)
 }
 
 func (q *Type) All() []interface{} {
-	q.RWMutex.RLock()
-	defer q.RWMutex.RUnlock()
+	q.RLock()
+	defer q.RUnlock()
 
 	// Must not call q.Len() here: it takes RLock again, and Go's RWMutex is
 	// write-preferring, so a concurrent Add() blocked on Lock() would deadlock
