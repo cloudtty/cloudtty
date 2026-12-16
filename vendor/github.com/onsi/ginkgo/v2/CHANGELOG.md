@@ -1,3 +1,583 @@
+## Unreleased
+
+### Features
+
+### Fixes
+
+### Maintenance
+
+## 2.37.0
+
+This release fixes a long standing painful issue.  Going forward if a parallel process panics, Ginkgos output will include details of the panic and which spec was running on the process at the time.  With this change it should generally no longer be necessary to change settings on the output interceptor (the former workaround).
+
+### Features
+- Set `GINKGO_GOBINARY` to use a different Go executable when compiling test suites. Thanks @kiqicc! (#1400, #1709)
+- Ginkgo now verifies that every parallel process built the same spec tree before it hands out any specs.  A tree that differs between processes - random values or timestamps in spec text, specs generated from data that differs between processes, a tree that depends on `GinkgoParallelProcess()` - used to make specs silently run twice or not at all.  Now no spec runs (`BeforeSuite` and `AfterSuite` nodes still do), the suite fails, and the CLI prints the first spec at which two processes disagree along with the common causes. (#1242)
+
+### Fixes
+- A parallel process that dies from an unrecovered panic or another runtime crash now shows the crash text in the CLI's "Output from proc N" under the default output interceptor, so you no longer need `--output-interceptor-mode=none` to see it.  A runtime `fatal error:` still loses its one-line header, and `os.Exit` prints nothing. (#1710)
+- When a parallel process exits without reporting its results - a crash, a stray `os.Exit`, a panic in a background goroutine - the Ginkgo CLI now says so right away.  It names the process, how it exited and the spec or suite node it was running, prints that process's output (and only that process's), and still prints the end-of-suite summary, which counts the specs the process finished and the failure.  The report used to appear only after a one-second wait, said Ginkgo "timed out", dumped the output of every process, and printed no summary.  Reports from other processes that were held back until every process had started are no longer lost when one process dies before starting. (#1710)
+- A process that leaves a child running with its stdout inherited no longer keeps the CLI waiting indefinitely after the process exits: the CLI now waits up to two seconds for the process's remaining output.
+- The HTTP parallel protocol (`GINKGO_PARALLEL_PROTOCOL=HTTP`) no longer panics with a nil pointer dereference when a process emits output after the CLI's server has gone away.
+- When a parallel process vanishes, `--json-report`, `--junit-report`, `--teamcity-report` and `--gojson-report` are now written instead of coming out empty, and a `ReportAfterSuite` node still runs on process 1 instead of failing with "Test Report unavailable".  The report is marked unsuccessful, gives each vanished process a failure reason ("Parallel process 3 exited before reporting its results (exit status 2), while running ..."), keeps the specs the process finished, and holds a failed entry for the spec it was running whose captured output is everything the process printed.  If process 1 is the one that vanished, the CLI writes the reports.  Ginkgo no longer reports "Test Report unavailable because a Ginkgo parallel process disappeared". (#1710)
+
+## 2.36.0
+
+### Features
+- Ginkgo now honors `go test -failfast`, and `ginkgo` accepts `-test.failfast` as a synonym for `--fail-fast`.  Thanks @knightpp! (#1699)
+- `ginkgo list-pending` prints the file, line and description of the pending specs declared in the packages you give it, without compiling or running anything.  It reads every Go file that imports Ginkgo - including plain, non-test files in packages that are not test suites - honors `-r`, `--skip-package` and `--tags` (or `-tags` in `GOFLAGS`), and reports files it cannot parse without abandoning the rest.  See https://onsi.github.io/ginkgo/#listing-pending-specs  Thanks @Boulea7! (#1537, #1698)
+
+### Fixes
+- `--skip-package` now trims each entry and ignores empty ones, so a trailing comma (`--skip-package=foo,`) no longer skips every package and turns a failing run green.  `ginkgo list-pending` trims entries the same way.  Thanks @Boulea7 for the report and @princejain756 for the fix! (#1690, #1691)
+- `--gojson-report` no longer deletes its own output when Ginkgo runs from inside the suite's directory (the report path and the suite's report were the same file).
+- Ginkgo now warns when `--output-interceptor-mode` is set in a serial run, where it has no effect: stdout/stderr is only intercepted in parallel runs.  The flag's usage text and the docs now say so too. (#1636, #1387)
+- `ginkgo outline` now recognizes Ginkgo's package by its exact import path.  Files that import both Ginkgo and a package whose path merely starts with Ginkgo's, or Ginkgo both with and without a dot, are no longer left mostly or entirely out of the outline.  Thanks @Boulea7! (#1698)
+- `ginkgo outline` now sees the `Pending` decorator when it is written with a package qualifier (`ginkgo.Pending`) and no longer mistakes other identifiers named `Pending` for it.  Thanks @Boulea7! (#1698)
+- `ginkgo outline` no longer marks every entry of a `DescribeTableSubtree` pending when one of its siblings is a `PEntry`: each entry now gets its own copy of the subtree's specs.  Thanks @Boulea7! (#1698)
+- `ginkgo outline` now reports the labels of a spec or container when `Label` is written with a package qualifier (`ginkgo.Label(...)`); it previously found them only for a dot-imported `Label`.
+- `ginkgo outline` no longer mistakes a function, variable or parameter declared inside a function - one that happens to be named `It`, `Describe`, `Pending` or the like - for Ginkgo's.
+- `ginkgo --cover` no longer fails to report composite coverage when `go tool cover -func` can't process the merged profile - for example when suites from several Go modules run without a workspace.  Ginkgo now falls back to computing coverage from the statement counts in the profile, which can differ slightly from Go's number because it also counts statements in package-level function literals.  Thanks @Boulea7! (#1323, #1697)
+- Ginkgo now recognizes its own stack frames by package rather than by a `/ginkgo/` directory in the file path.  Failure stack traces keep user code that lives under a directory named `ginkgo`, and Ginkgo's own specs pass from a checkout in a directory with any name.  Conversely, frames from packages under a directory named `ginkgo` (for example a project's own `ginkgo` helper package) now appear in stack traces too.
+- Failure stack traces from very deep stacks are no longer scrambled after Go's `...N frames elided...` line.  That line used to throw off how Ginkgo paired each function with its file and line, so the frames after it could be dropped or kept wrongly.
+- Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
+- An invalid `--focus`, `--skip`, `--focus-file` or `--skip-file` regular expression is now reported as a configuration error with a heading and a link to the docs, instead of panicking (`--focus`/`--skip`) or printing a bare error with no newline (`--focus-file`/`--skip-file`).  The error reminds you that Go uses RE2 syntax - no lookaheads, lookbehinds or backreferences.  Thanks @Boulea7! (#1257, #1686)
+- `RunSpecs` and `PreviewSpecs` now stop Ginkgo's interrupt handler when they return, so its goroutines no longer outlive the suite (goleak and gleak stay clean), and a SIGTERM that arrives afterwards - during a later plain `Test*` or `TestMain` teardown - gets Go's default behaviour instead of being silently ignored.  Thanks @Boulea7! (#1364, #1685)
+- Cleanups registered through `GinkgoTB()` (`Cleanup`, `TempDir`, `Setenv`, `Chdir`, `Context`), and failures from its `TempDir`, `Setenv`, `Chdir` and `ArtifactDir`, now report the line that called them instead of a line inside Ginkgo.  More generally, cleanups registered through `GinkgoT(offset)` now honor its offset, as its failures always have.
+- A cleanup registered by `GinkgoT().TempDir()` now reports the line that called `TempDir`, not a line inside Ginkgo, for example in the error you get when you call it in a container.
+- When a library you pass `GinkgoT()` to - such as gomock's `NewController` - registers a cleanup in a container or at the top level, the "DeferCleanup must be called inside a setup or subject node" error now points at your code instead of the library's, and says that such libraries belong in a setup node.  The errors for a cleanup registered that way from a reporting node, a `DeferCleanup` callback or a `DeferOnFailure` callback point at your code too.  Thanks @caldempsey! (#1239, #1708)
+
+### Maintenance
+- `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
+- Ginkgo's minimum Go version is now 1.26.7 (`go 1.26.7` in `go.mod`): 1.26 is the oldest Go release Go itself still supports, and 1.26.7 is the lowest patch release of it that Ginkgo's dependencies allow - tparse v0.20.0, which Ginkgo's own tests use, requires it.
+- Updated dependencies, including semver v3.5.0, gomega v1.44.0, golang.org/x/tools v0.53.0, golang.org/x/sys v0.50.0 and golang.org/x/net v0.63.0 (which fixes several reported vulnerabilities, among them CVE-2026-39821), go-snaps, go-logr, pprof, and the GitHub Actions used by CI and releases.
+- semver v3.5.0 now quotes the constraint in `InvalidSemVerConstraint` messages.
+- Removed the Dependabot and CodeQL configuration.
+- `make deps-check`, `make deps-update` and `make deps` (`scripts/deps.sh`) report on and perform the dependency refresh; see CONTRIBUTING.md.
+
+## 2.35.0
+
+### Features
+- `InterceptSpecState(f)` runs `f` and returns the `types.SpecState` and `types.Failure` that `Skip`, `Fail` (including failed assertions), or `AbortSuite` recorded while it ran, without applying them to the current spec.  This makes it possible to unit-test helpers that wrap `Skip` and `Fail`.  Every intercepted non-passing outcome is recorded on the spec as a report entry so it stays visible.  See https://onsi.github.io/ginkgo/#testing-helpers-that-call-skip-or-fail Thanks @jghiloni for proposing it in #1693/#1694!
+
+### Fixes
+- At long last - 13 years since it launched -  `ginkgo -p` now runs plain Go `testing` tests, Examples and fuzz seeds only on process 1, instead of once per process (which also duplicated an Example's output).  When it compiles the suite the CLI asks the go command which test files are built, finds the `Test` function that calls `RunSpecs` - and records it in binaries built by `ginkgo build` - and passes `--test.run=^TestEntry$` to processes 2..N.  When the entrypoint can't be determined (`RunSpecs` behind a helper in a package with several `Test` functions or with a `TestMain`; a precompiled binary built with plain `go test -c`, or by `ginkgo build` while `GOFLAGS` sets `-ldflags` or with the `pattern=args` form of `--ldflags`) or you pass your own `-test.run`, `-test.skip`, `-test.bench` or `-test.fuzz`, nothing is filtered, as before.  Set `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value to disable the filtering.  If processes 2..N were filtered and then report nothing, the suite now fails with an error that names the entrypoint and this variable.
+- The Ginkgo CLI now fails a parallel suite when some processes started the suite but the CLI times out waiting for all of them to report back, even if every process exited cleanly.  A suite that no process ever began (e.g. it calls `t.Skip` before `RunSpecs`) still passes.
+- `--no-color` is now honored by the messages the CLI and test processes print outside the reporters - the parallel "timed out waiting for all parallel procs to report back" report, the deprecation report, and configuration, validation and failure-message errors no longer contain ANSI escape codes.
+- `GinkgoRecover` no longer reports a spurious "Test Panicked" on a later spec when a goroutine's `Fail` is recovered after its node ended.
+- When Ginkgo reports a successful parallel suite but a process exits unsuccessfully (for example a failing Go `Example`), the CLI now prints that process's output - once per distinct failure - instead of only "Test Suite Failed".  Thanks @Boulea7! (#1696)
+
+### Maintenance
+- Ginkgo's own test suite now passes when `GINKGO_NO_COLOR` is set, e.g. in distribution builds that run `go test`.  Thanks @businessdeveloper69! (#1695)
+- De-flaked load-sensitive timing specs in `internal/internal_integration`.
+- Fixed a typo in the `GinkgoT` docs.  Thanks @ninglinLiu! (#1692)
+
+## 2.34.0
+
+### Features
+- `DeferOnFailure` registers a callback that runs only when a spec fails - as soon as the failing node returns and before any teardown (`JustAfterEach`, `AfterEach`, `AfterAll`, `DeferCleanup`) - so it can capture the state teardown is about to destroy.  It takes exactly what `DeferCleanup` takes and shares its scoping: called in `BeforeEach`/`JustBeforeEach`/`It` it covers the spec, in `BeforeAll` the ordered container, and in `BeforeSuite` the whole suite.  It is also available on `GinkgoT()`; note that this adds a method to `FullGinkgoTInterface`, so hand-written implementations of that interface need to add it.  See https://onsi.github.io/ginkgo/#capturing-failure-state-deferonfailure
+
+### Fixes
+- Progress reporters (`AttachProgressReporter`) are no longer called while Ginkgo holds an internal lock, so a reporter that calls `CurrentSpecReport()` or `AddReportEntry()` no longer stalls for 5 seconds and has its output dropped.
+- `--sleep-on-failure` now runs after any `DeferOnFailure` callbacks, also pauses when a spec times out, and no longer pauses if the suite has already been interrupted.
+
+## 2.33.1
+
+### Fixes
+- Add several missing fields to spec report JSON output.
+
+## 2.33.0
+
+### Features
+- The JUnit reporter now records each spec's `ReportEntry`s as `<properties>` on its `<testcase>` element, with the entry's name and its JSON-encoded value.  Thanks @pohly! [23db51a]
+
+### Maintenance
+- Releases are now cut by a GitHub Actions workflow (Actions -> Release -> Run workflow) rather than by hand, with changelog entries collected under `## Unreleased` as the work happens.  See RELEASING.md. [8616ecb]
+
+## 2.32.2
+
+### Fixes
+- fix bug where ginkgo -race -p was taking extra long to exit [c6792b0]
+
+## 2.32.1
+
+### Fixes
+- Defer AfterAll until repeated spec completes [e647b3b]
+
+## 2.32.0
+
+`-fd` generate RSpec-style documentation output.  `-fd` is exclusive: it runs the suite serially in declaration order, so it overrides `-p`, `-procs` and `-randomize-all` (Ginkgo prints a notice when it does).  Thank @woodie !
+--sleep-on-failure pauses a failed spec before teardown. Thanks @qinqon !
+
+## 2.31.0
+
+Add a bunch of Claude Skills via the marketplace:
+
+```
+/plugin marketplace add onsi/ginkgo
+/plugin install ginkgo@ginkgo
+```
+
+## 2.30.0
+
+### Features
+Ginkgo now allows `extentions/global.Reset` to support running multiple suites from within a single process.  This may take some massaging on your part (see [1672](https://github.com/onsi/ginkgo/issues/1672)) but can dramatically speed up codebases with O(hundreds) of test suites.
+
+Thanks @lawrencejones !
+
+### Fixes
+
+- Fix nested --github-output group for progress report nested inside timeline [4f62d7a]
+
+## 2.29.0
+
+`GinkgoHelperGo` makes it easier to write test helpers that need to run in goroutines.  Specifically, it makes managing the failure state and capturing failure panics correctly straightforward.
+
+`ginkgo outline` now includes entries defined in `DescribeTableSubtree`
+
+## 2.28.3
+
+### Maintenance
+Bump all dependencies
+
+## 2.28.2
+
+- Add ArtifactDir() to support Go 1.26 testing.TB interface [f3a36b6]
+- Implement shell completion [94151c8]
+- Add asan CLI option mirroring msan implementation [4d21dbb]
+- Bump uri from 1.0.3 to 1.0.4 in /docs (#1630) [c102161]
+- fix aspect ratio [9619647]
+- update logos [5779304]
+
+## 2.28.1
+
+Update all dependencies.  This auto-updated the required version of Go to 1.24, consistent with the fact that Go 1.23 has been out of support for almost six months.
+
+## 2.28.0
+
+Ginkgo's SemVer filter now supports filtering multiple components by SemVer version:
+
+```go
+It("should work in a specific version range (1.0.0, 2.0.0) and third-party dependency redis in [8.0.0, ~)", SemVerConstraint(">= 3.2.0"), ComponentSemVerConstraint("redis", ">= 8.0.0") func() {
+    // This test will only run when version is between 1.0.0 (exclusive) and 2.0.0 (exclusive) and redis version is >= 8.0.0
+})
+```
+
+can be filtered in or out with an invocation like:
+
+```bash
+ginkgo --sem-ver-filter="2.1.1, redis=8.2.0"
+```
+
+Huge thanks to @Icarus9913 for working on this!
+
+## 2.27.5
+
+### Fixes
+Don't make a new formatter for each GinkgoT(); that's just silly and uses precious memory
+
+## 2.27.4
+
+### Fixes
+- CurrentTreeConstructionNodeReport: fix for nested container nodes [59bc751]
+
+## 2.27.3
+
+### Fixes
+report exit result in case of failure [1c9f356]
+fix data race [ece19c8]
+
+## 2.27.2
+
+### Fixes
+- inline automaxprocs to simplify dependencies; this will be removed when Go 1.26 comes out [a69113a]
+
+### Maintenance
+- Fix syntax errors and typo [a99c6e0]
+- Fix paragraph position error [f993df5]
+
+## 2.27.1
+
+### Fixes
+- Fix Ginkgo Reporter slice-bounds panic [606c1cb]
+- Bug Fix: Add GinkoTBWrapper.Attr() and GinkoTBWrapper.Output() [a6463b3]
+
+## 2.27.0
+
+### Features
+
+#### Transforming Nodes during Tree Construction
+
+This release adds support for `NodeArgsTransformer`s that can be registered with `AddTreeConstructionNodeArgsTransformer`.
+
+These are called during the tree construction phase as nodes are constructed and can modify the node strings and decorators.  This enables frameworks built on top of Ginkgo to modify Ginkgo nodes and enforce conventions.
+
+Learn more [here](https://onsi.github.io/ginkgo/#advanced-transforming-node-arguments-during-tree-construction).
+
+#### Spec Prioritization
+
+A new `SpecPriority(int)` decorator has been added.  Ginkgo will honor priority when ordering specs, ensuring that higher priority specs start running before lower priority specs
+
+Learn more [here](https://onsi.github.io/ginkgo/#prioritizing-specs).
+
+### Maintenance
+- Bump rexml from 3.4.0 to 3.4.2 in /docs (#1595) [1333dae]
+- Bump github.com/gkampitakis/go-snaps from 0.5.14 to 0.5.15 (#1600) [17ae63e]
+
+## 2.26.0
+
+### Features
+
+Ginkgo can now generate json-formatted reports that are compatible with the `go test` json format.  Use `ginkgo --gojson-report=report.go.json`.  This is not intended to be a replacement for Ginkgo's native json format which is more information rich and better models Ginkgo's test structure semantics.
+
+## 2.25.3
+
+### Fixes
+
+- emit --github-output group only for progress report itself [f01aed1]
+
+## 2.25.2
+
+### Fixes
+Add github output group for progress report content
+
+### Maintenance
+Bump Gomega
+
+## 2.25.1
+
+### Fixes
+- fix(types): ignore nameless nodes on FullText() [10866d3]
+- chore: fix some CodeQL warnings [2e42cff]
+
+## 2.25.0
+
+### `AroundNode`
+
+This release introduces a new decorator to support more complex spec setup usecases.
+
+`AroundNode` registers a function that runs before each individual node.  This is considered a more advanced decorator.
+
+Please read the [docs](https://onsi.github.io/ginkgo/#advanced-around-node) for more information and some examples.
+
+Allowed signatures:
+
+- `AroundNode(func())` - `func` will be called before the node is run.
+- `AroundNode(func(ctx context.Context) context.Context)` - `func` can wrap the passed in context and return a new one which will be passed on to the node.
+- `AroundNode(func(ctx context.Context, body func(ctx context.Context)))` - `ctx` is the context for the node and `body` is a function that must be called to run the node.  This gives you complete control over what runs before and after the node.
+
+Multiple `AroundNode` decorators can be applied to a single node and they will run in the order they are applied.
+
+Unlike setup nodes like `BeforeEach` and `DeferCleanup`, `AroundNode` is guaranteed to run in the same goroutine as the decorated node.  This is necessary when working with lower-level libraries that must run on a single thread (you can call `runtime.LockOSThread()` in the `AroundNode` to ensure that the node runs on a single thread).
+
+Since `AroundNode` allows you to modify the context you can also use `AroundNode` to implement shared setup that attaches values to the context.
+
+If applied to a container, `AroundNode` will run before every node in the container.  Including setup nodes like `BeforeEach` and `DeferCleanup`.
+
+`AroundNode` can also be applied to `RunSpecs` to run before every node in the suite.  This opens up new mechanisms for instrumenting individual nodes across an entire suite.
+
+## 2.24.0
+
+### Features
+
+Specs can now be decorated with (e.g.) `SemVerConstraint("2.1.0")` and `ginkgo --sem-ver-filter="2.1.1"` will only run constrained specs that match the requested version.  Learn more in the docs [here](https://onsi.github.io/ginkgo/#spec-semantic-version-filtering)!  Thanks to @Icarus9913 for the PR.
+
+### Fixes
+
+- remove -o from run command [3f5d379].  fixes [#1582](https://github.com/onsi/ginkgo/issues/1582)
+
+### Maintenance
+
+Numerous dependency bumps and documentation fixes
+
+## 2.23.4
+
+Prior to this release Ginkgo would compute the incorrect number of available CPUs when running with `-p` in a linux container.  Thanks to @emirot for the fix!
+
+### Features
+- Add automaxprocs for using CPUQuota [2b9c428]
+
+### Fixes
+- clarify gotchas about -vet flag [1f59d07]
+
+### Maintenance
+- bump dependencies [2d134d5]
+
+## 2.23.3
+
+### Fixes
+
+- allow `-` as a standalone argument [cfcc1a5]
+- Bug Fix: Add GinkoTBWrapper.Chdir() and GinkoTBWrapper.Context() [feaf292]
+- ignore exit code for symbol test on linux [88e2282]
+
+## 2.23.2
+
+🎉🎉🎉
+
+At long last, some long-standing performance gaps between `ginkgo` and `go test` have been resolved!
+
+Ginkgo operates by running `go test -c` to generate test binaries, and then running those binaries.  It turns out that the compilation step of `go test -c` is slower than `go test`'s compilation step because `go test` strips out debug symbols (`ldflags=-w`) whereas `go test -c` does not.
+
+Ginkgo now passes the appropriate `ldflags` to `go test -c` when running specs to strip out symbols.  This is only done when it is safe to do so and symbols are preferred when profiling is enabled and when `ginkgo build` is called explicitly.
+
+This, coupled, with the [instructions for disabling XProtect on MacOS](https://onsi.github.io/ginkgo/#if-you-are-running-on-macos) yields a much better performance experience with Ginkgo.
+
+## 2.23.1
+
+## 🚨 For users on MacOS 🚨
+
+A long-standing Ginkgo performance issue on MacOS seems to be due to mac's antimalware XProtect.  You can follow the instructions [here](https://onsi.github.io/ginkgo/#if-you-are-running-on-macos) to disable it in your terminal.  Doing so sped up Ginkgo's own test suite from 1m8s to 47s.
+
+### Fixes
+
+Ginkgo's CLI is now a bit clearer if you pass flags in incorrectly:
+
+- make it clearer that you need to pass a filename to the various profile flags, not an absolute directory [a0e52ff]
+- emit an error and exit if the ginkgo invocation includes flags after positional arguments [b799d8d]
+
+This might cause existing CI builds to fail.  If so then it's likely that your CI build was misconfigured and should be corrected.  Open an issue if you need help.
+
+## 2.23.0
+
+Ginkgo 2.23.0 adds a handful of methods to `GinkgoT()` to make it compatible with the `testing.TB` interface in Go 1.24.  `GinkgoT().Context()`, in particular, is a useful shorthand for generating a new context that will clean itself up in a `DeferCleanup()`.  This has subtle behavior differences from the golang implementation but should make sense in a Ginkgo... um... context.
+
+### Features
+- bump to go 1.24.0 - support new testing.TB methods and add a test to cover testing.TB regressions [37a511b]
+
+### Fixes
+- fix edge case where build -o is pointing at an explicit file, not a directory [7556a86]
+- Fix binary paths when precompiling multiple suites. [4df06c6]
+
+### Maintenance
+- Fix: Correct Markdown list rendering in MIGRATING_TO_V2.md [cbcf39a]
+- docs: fix test workflow badge (#1512) [9b261ff]
+- Bump golang.org/x/net in /integration/_fixtures/version_mismatch_fixture (#1516) [00f19c8]
+- Bump golang.org/x/tools from 0.28.0 to 0.30.0 (#1515) [e98a4df]
+- Bump activesupport from 6.0.6.1 to 6.1.7.5 in /docs (#1504) [60cc4e2]
+- Bump github-pages from 231 to 232 in /docs (#1447) [fea6f2d]
+- Bump rexml from 3.2.8 to 3.3.9 in /docs (#1497) [31d7813]
+- Bump webrick from 1.8.1 to 1.9.1 in /docs (#1501) [fc3bbd6]
+- Code linting (#1500) [aee0d56]
+- change interface{} to any (#1502) [809a710]
+
+## 2.22.2
+
+### Maintenance
+- Bump github.com/onsi/gomega from 1.36.1 to 1.36.2 (#1499) [cc553ce]
+- Bump golang.org/x/crypto (#1498) [2170370]
+- Bump golang.org/x/net from 0.32.0 to 0.33.0 (#1496) [a96c44f]
+
+## 2.22.1
+
+### Fixes
+Fix CSV encoding
+- Update tests [aab3da6]
+- Properly encode CSV rows [c09df39]
+- Add test case for proper csv escaping [96a80fc]
+- Add meta-test [43dad69]
+
+### Maintenance
+- ensure *.test files are gitignored so we don't accidentally commit compiled tests again [c88c634]
+- remove golang.org/x/net/context in favour of stdlib context [4df44bf]
+
+## 2.22.0
+
+### Features
+- Add label to serial nodes [0fcaa08]
+
+This allows serial tests to be filtered using the `label-filter`
+
+### Maintenance
+Various doc fixes
+
+## 2.21.0
+
+
+  ### Features
+  - add support for GINKGO_TIME_FORMAT [a69eb39]
+  - add GINKGO_NO_COLOR to disable colors via environment variables [bcab9c8]
+
+  ### Fixes
+  - increase threshold in timeline matcher [e548367]
+  - Fix the document by replacing `SpecsThatWillBeRun` with `SpecsThatWillRun`
+  [c2c4d3c]
+
+  ### Maintenance
+  - bump various dependencies [7e65a00]
+
+## 2.20.2
+
+Require Go 1.22+
+
+### Maintenance
+- bump go to v1.22 [a671816]
+
+## 2.20.1
+
+### Fixes
+- make BeSpecEvent duration matcher more forgiving [d6f9640]
+
+## 2.20.0
+
+### Features
+- Add buildvcs flag [be5ab95]
+
+### Maintenance
+- Add update-deps to makefile [d303d14]
+- bump all dependencies [7a50221]
+
+## 2.19.1
+
+### Fixes
+- update supported platforms for race conditions [63c8c30]
+- [build] Allow custom name for binaries. [ff41e27]
+
+### Maintenance
+- bump gomega [76f4e0c]
+- Bump rexml from 3.2.6 to 3.2.8 in /docs (#1417) [b69c00d]
+- Bump golang.org/x/sys from 0.20.0 to 0.21.0 (#1425) [f097741]
+
+## 2.19.0
+
+### Features
+
+[Label Sets](https://onsi.github.io/ginkgo/#label-sets) allow for more expressive and flexible label filtering.
+
+## 2.18.0
+
+### Features
+- Add --slience-skips and --force-newlines [f010b65]
+- fail when no tests were run and --fail-on-empty was set [d80eebe]
+
+### Fixes
+- Fix table entry context edge case [42013d6]
+
+### Maintenance
+- Bump golang.org/x/tools from 0.20.0 to 0.21.0 (#1406) [fcf1fd7]
+- Bump github.com/onsi/gomega from 1.33.0 to 1.33.1 (#1399) [8bb14fd]
+- Bump golang.org/x/net from 0.24.0 to 0.25.0 (#1407) [04bfad7]
+
+## 2.17.3
+
+### Fixes
+`ginkgo watch` now ignores hidden files [bde6e00]
+
+## 2.17.2
+
+### Fixes
+- fix: close files [32259c8]
+- fix github output log level for skipped specs [780e7a3]
+
+### Maintenance
+- Bump github.com/google/pprof [d91fe4e]
+- Bump github.com/go-task/slim-sprig to v3 [8cb662e]
+- Bump golang.org/x/net in /integration/_fixtures/version_mismatch_fixture (#1391) [3134422]
+- Bump github-pages from 230 to 231 in /docs (#1384) [eca81b4]
+- Bump golang.org/x/tools from 0.19.0 to 0.20.0 (#1383) [760def8]
+- Bump golang.org/x/net from 0.23.0 to 0.24.0 (#1381) [4ce33f4]
+- Fix test for gomega version bump [f2fcd97]
+- Bump github.com/onsi/gomega from 1.30.0 to 1.33.0 (#1390) [fd622d2]
+- Bump golang.org/x/tools from 0.17.0 to 0.19.0 (#1368) [5474a26]
+- Bump github-pages from 229 to 230 in /docs (#1359) [e6d1170]
+- Bump google.golang.org/protobuf from 1.28.0 to 1.33.0 (#1374) [7f447b2]
+- Bump golang.org/x/net from 0.20.0 to 0.23.0 (#1380) [f15239a]
+
+## 2.17.1
+
+### Fixes
+- If the user sets --seed=0, make sure all parallel nodes get the same seed [af0330d]
+
+## 2.17.0
+
+### Features
+
+- add `--github-output` for nicer output in github actions [e8a2056]
+
+### Maintenance
+
+- fix typo in core_dsl.go [977bc6f]
+- Fix typo in docs [e297e7b]
+
+## 2.16.0
+
+### Features
+- add SpecContext to reporting nodes
+
+### Fixes
+- merge coverages instead of combining them (#1329) (#1340) [23f0cc5]
+- core_dsl: disable Getwd() with environment variable (#1357) [cd418b7]
+
+### Maintenance
+- docs/index.md: Typo [2cebe8d]
+- fix docs [06de431]
+- chore: test with Go 1.22 (#1352) [898cba9]
+- Bump golang.org/x/tools from 0.16.1 to 0.17.0 (#1336) [17ae120]
+- Bump golang.org/x/sys from 0.15.0 to 0.16.0 (#1327) [5a179ed]
+- Bump github.com/go-logr/logr from 1.3.0 to 1.4.1 (#1321) [a1e6b69]
+- Bump github-pages and jekyll-feed in /docs (#1351) [d52951d]
+- Fix docs for handling failures in goroutines (#1339) [4471b2e]
+
+## 2.15.0
+
+### Features
+
+- JUnit reports now interpret Label(owner:X) and set owner to X. [8f3bd70]
+- include cancellation reason when cancelling spec context [96e915c]
+
+### Fixes
+
+- emit output of failed go tool cover invocation so users can try to debug things for themselves [c245d09]
+- fix outline when using nodot in ginkgo v2 [dca77c8]
+- Document areas where GinkgoT() behaves differently from testing.T [dbaf18f]
+- bugfix(docs): use Unsetenv instead of Clearenv (#1337) [6f67a14]
+
+### Maintenance
+
+- Bump to go 1.20 [4fcd0b3]
+
+## 2.14.0
+
+### Features
+You can now use `GinkgoTB()` when you need an instance of `testing.TB` to pass to a library.
+
+Prior to this release table testing only supported generating individual `It`s for each test entry.  `DescribeTableSubtree` extends table testing support to entire testing subtrees - under the hood `DescrieTableSubtree` generates a new container for each entry and invokes your function to fill our the container.  See the [docs](https://onsi.github.io/ginkgo/#generating-subtree-tables) to learn more.
+
+- Introduce DescribeTableSubtree [65ec56d]
+- add GinkgoTB() to docs [4a2c832]
+- Add GinkgoTB() function (#1333) [92b6744]
+
+### Fixes
+- Fix typo in internal/suite.go (#1332) [beb9507]
+- Fix typo in docs/index.md (#1319) [4ac3a13]
+- allow wasm to compile with ginkgo present (#1311) [b2e5bc5]
+
+### Maintenance
+- Bump golang.org/x/tools from 0.16.0 to 0.16.1 (#1316) [465a8ec]
+- Bump actions/setup-go from 4 to 5 (#1313) [eab0e40]
+- Bump github/codeql-action from 2 to 3 (#1317) [fbf9724]
+- Bump golang.org/x/crypto (#1318) [3ee80ee]
+- Bump golang.org/x/tools from 0.14.0 to 0.16.0 (#1306) [123e1d5]
+- Bump github.com/onsi/gomega from 1.29.0 to 1.30.0 (#1297) [558f6e0]
+- Bump golang.org/x/net from 0.17.0 to 0.19.0 (#1307) [84ff7f3]
+
+## 2.13.2
+
+### Fixes
+- Fix file handler leak (#1309) [e2e81c8]
+- Avoid allocations with `(*regexp.Regexp).MatchString` (#1302) [3b2a2a7]
+
+## 2.13.1
+
+### Fixes
+- # 1296 fix(precompiled test guite): exec bit check omitted on Windows (#1301) [26eea01]
+
+### Maintenance
+- Bump github.com/go-logr/logr from 1.2.4 to 1.3.0 (#1291) [7161a9d]
+- Bump golang.org/x/sys from 0.13.0 to 0.14.0 (#1295) [7fc7b10]
+- Bump golang.org/x/tools from 0.12.0 to 0.14.0 (#1282) [74bbd65]
+- Bump github.com/onsi/gomega from 1.27.10 to 1.29.0 (#1290) [9373633]
+- Bump golang.org/x/net in /integration/_fixtures/version_mismatch_fixture (#1286) [6e3cf65]
+
 ## 2.13.0
 
 ### Features
@@ -412,7 +992,7 @@ Ginkgo also uses this progress reporting infrastructure under the hood when hand
 ### Features
 - `BeforeSuite`, `AfterSuite`, `SynchronizedBeforeSuite`, `SynchronizedAfterSuite`, and `ReportAfterSuite` now support (the relevant subset of) decorators.  These can be passed in _after_ the callback functions that are usually passed into these nodes.
 
-  As a result the **signature of these methods has changed** and now includes a trailing `args ...interface{}`.  For most users simply using the DSL, this change is transparent.  However if you were assigning one of these functions to a custom variable (or passing it around) then your code may need to change to reflect the new signature.
+  As a result the **signature of these methods has changed** and now includes a trailing `args ...any`.  For most users simply using the DSL, this change is transparent.  However if you were assigning one of these functions to a custom variable (or passing it around) then your code may need to change to reflect the new signature.
 
 ### Maintenance
 - Modernize the invocation of Ginkgo in github actions [0ffde58]
@@ -824,7 +1404,7 @@ New Features:
 - `ginkgo -tags=TAG_LIST` passes a list of tags down to the `go build` command.
 - `ginkgo --failFast` aborts the test suite after the first failure.
 - `ginkgo generate file_1 file_2` can take multiple file arguments.
-- Ginkgo now summarizes any spec failures that occurred at the end of the test run. 
+- Ginkgo now summarizes any spec failures that occurred at the end of the test run.
 - `ginkgo --randomizeSuites` will run tests *suites* in random order using the generated/passed-in seed.
 
 Improvements:
@@ -858,7 +1438,7 @@ Bug Fixes:
 Breaking changes:
 
 - `thirdparty/gomocktestreporter` is gone.  Use `GinkgoT()` instead
-- Modified the Reporter interface 
+- Modified the Reporter interface
 - `watch` is now a subcommand, not a flag.
 
 DSL changes:
