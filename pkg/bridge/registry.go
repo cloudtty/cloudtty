@@ -1,0 +1,129 @@
+/*
+Copyright 2022.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package bridge
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/cloudtty/cloudtty/pkg/backends"
+)
+
+var (
+	// ErrSessionClosed is returned when attaching to a session that has ended.
+	ErrSessionClosed = errors.New("session is closed")
+	// ErrBackendUnknown is returned when backend.type is not in the registry.
+	ErrBackendUnknown = errors.New("unknown backend type")
+)
+
+// Registry maps backend types to implementations and holds live sessions.
+// One CloudShell has one session, keyed by a stable session key (in production
+// the CloudShell UID; in tests an arbitrary id).
+type Registry struct {
+	mu       sync.RWMutex
+	backends map[string]backends.SandboxBackend
+	sessions map[string]*bridgeSession
+	cfg      Config
+}
+
+func NewRegistry(cfg Config) *Registry {
+	return &Registry{
+		backends: make(map[string]backends.SandboxBackend),
+		sessions: make(map[string]*bridgeSession),
+		cfg:      cfg.withDefaults(),
+	}
+}
+
+// Register adds a backend implementation under a type key.
+func (r *Registry) Register(typeName string, b backends.SandboxBackend) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.backends[typeName] = b
+}
+
+func (r *Registry) backend(typeName string) (backends.SandboxBackend, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	b, ok := r.backends[typeName]
+	return b, ok
+}
+
+// Capabilities queries a backend instance's capabilities. The WS server must
+// call this before the handshake so the frontend renders the right controls.
+func (r *Registry) Capabilities(ctx context.Context, ref backends.SandboxRef) (backends.CapabilitySet, error) {
+	b, ok := r.backend(ref.Backend)
+	if !ok {
+		return backends.CapabilitySet{}, ErrBackendUnknown
+	}
+	return b.Capabilities(ctx, ref)
+}
+
+// GetOrOpen returns the live session for key, or opens a new one. When an
+// existing session is alive it is reused, which is what lets a reconnecting
+// browser attach to the same session without a new backend Open.
+func (r *Registry) GetOrOpen(ctx context.Context, key string, ref backends.SandboxRef, opts backends.OpenOptions) (*bridgeSession, error) {
+	r.mu.RLock()
+	s, ok := r.sessions[key]
+	r.mu.RUnlock()
+	if ok {
+		select {
+		case <-s.done:
+			// stale entry, fall through and replace
+		default:
+			return s, nil
+		}
+	}
+
+	b, ok := r.backend(ref.Backend)
+	if !ok {
+		return nil, ErrBackendUnknown
+	}
+	if err := b.Ready(ctx, ref); err != nil {
+		return nil, err
+	}
+	caps, err := b.Capabilities(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	term, err := b.Open(ctx, ref, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	s = newBridgeSession(key, term, caps, r.cfg)
+	r.mu.Lock()
+	r.sessions[key] = s
+	r.mu.Unlock()
+	s.start()
+	return s, nil
+}
+
+// Close removes and closes a session by key.
+func (r *Registry) Close(ctx context.Context, key string) error {
+	r.mu.Lock()
+	s, ok := r.sessions[key]
+	if ok {
+		delete(r.sessions, key)
+	}
+	r.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	s.endWith(backends.EndEvent{Kind: backends.EndEventExited})
+	return nil
+}
