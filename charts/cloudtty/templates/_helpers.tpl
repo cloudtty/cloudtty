@@ -32,6 +32,10 @@ Return the proper image Registry Secret Names
 {{ include "common.images.image" (dict "imageRoot" .Values.cloudshell.image "global" .Values.global) }}
 {{- end -}}
 
+{{- define "cloudtty.bridge.image" -}}
+{{ include "common.images.image" (dict "imageRoot" .Values.bridge.image "global" .Values.global) }}
+{{- end -}}
+
 {{- define "cloudtty.operator.featureGates" -}}
      {{- if (not (empty .Values.featureGates)) }}
           {{- $featureGatesFlag := "" -}}

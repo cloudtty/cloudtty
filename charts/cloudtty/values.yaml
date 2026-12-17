@@ -115,6 +115,18 @@ cloudshell:
   ## @param nodeSelector cloudshell node labels for pod assignment
   nodeSelector: {}
 
+## @section Generic backend (bridge) configuration
+## The bridge image is only used by CloudShells that set spec.backend. Legacy
+## CloudShells (no spec.backend) keep using cloudshell.image + ttyd.
+bridge:
+  ## @param bridge.image.registry bridge image registry
+  ## @param bridge.image.repository bridge image repository
+  ## @param bridge.image.tag bridge image tag (must be built and pushed by the operator; see docker/bridge/Dockerfile)
+  image:
+    registry: ghcr.io
+    repository: cloudtty/cloudtty-bridge
+    tag: "latest"
+
 ## @section Gateway API configuration
 ## These values configure the administrator-owned Gateway used when a
 ## CloudShell sets spec.exposureMode to GatewayAPI.
