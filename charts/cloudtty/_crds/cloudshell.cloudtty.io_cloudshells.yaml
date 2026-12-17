@@ -63,6 +63,29 @@ spec:
           spec:
             description: Spec defines the desired behavior of the cloudshell.
             properties:
+              backend:
+                description: |-
+                  Backend selects a non-default sandbox backend. When unset, the existing
+                  Kubernetes Pod + ttyd + kubectl exec path is used and all fields below
+                  are ignored. Backend type validity is checked by the controller against
+                  the backend registry, not by the CRD schema.
+                properties:
+                  config:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Config carries backend-specific location data (e.g. substrate:
+                      {atespace, actor, port}). Credentials are referenced by name only.
+                    type: object
+                  type:
+                    description: Type is a free-form backend registry key (e.g. "substrate").
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9][a-z0-9-]*$
+                    type: string
+                required:
+                - type
+                type: object
               cleanup:
                 description: Cleanup specified whether to delete cloudshell resources
                   when corresponding job status is completed.
@@ -273,6 +296,28 @@ spec:
                     description: Name is the name of resource being referenced.
                     type: string
                 type: object
+              session:
+                description: |-
+                  Session holds platform-neutral terminal session options. Only used when
+                  Backend is set.
+                properties:
+                  cols:
+                    type: integer
+                  cwd:
+                    description: Cwd is the working directory.
+                    type: string
+                  env:
+                    additionalProperties:
+                      type: string
+                    description: Env is the environment for the session.
+                    type: object
+                  rows:
+                    description: Rows and Cols are the initial terminal size.
+                    type: integer
+                  shell:
+                    description: Shell to start (e.g. /bin/sh, /bin/bash).
+                    type: string
+                type: object
               ttlSecondsAfterStarted:
                 format: int64
                 type: integer
@@ -381,6 +426,43 @@ spec:
                   INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
                   Important: Run "make" to regenerate code after modifying this file
                 type: string
+              session:
+                description: |-
+                  Session is the live session state for the backend path. Unset on the
+                  legacy Kubernetes Pod path.
+                properties:
+                  capabilities:
+                    description: Capabilities is a cache for display only, not the
+                      source of truth.
+                    properties:
+                      attach:
+                        type: boolean
+                      pty:
+                        type: boolean
+                      replay:
+                        type: boolean
+                      resize:
+                        type: boolean
+                      signals:
+                        description: Signals holds the numeric signal values (SIGINT=2,
+                          etc.).
+                        items:
+                          format: int32
+                          type: integer
+                        type: array
+                      teardown:
+                        type: boolean
+                    type: object
+                  id:
+                    description: ID is the backend session identifier, used for attach/reconnect.
+                    type: string
+                  state:
+                    description: State is running | suspended | exited.
+                    type: string
+                required:
+                - id
+                - state
+                type: object
             type: object
         type: object
     served: true
