@@ -1,0 +1,55 @@
+/*
+Copyright 2022.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package bridge
+
+import "time"
+
+// Config holds the timing and size parameters of the bridge. All are
+// configurable; these defaults are used until Sub-2 wiring exposes flags.
+type Config struct {
+	// BufferLimit is the max bytes of backend output buffered while the
+	// browser is offline. 0 means 1 MiB.
+	BufferLimit int
+
+	// GracePeriod is how long the bridge keeps a session's backend stream
+	// after the browser disconnects, waiting for a reconnect. 0 means 60s.
+	GracePeriod time.Duration
+
+	// HeartbeatInterval is how often the bridge pings a connected browser to
+	// detect half-open connections. 0 means 25s.
+	HeartbeatInterval time.Duration
+
+	// PongTimeout is how long to wait for a pong before declaring the client
+	// dead and allowing a takeover. 0 means 60s.
+	PongTimeout time.Duration
+}
+
+func (c Config) withDefaults() Config {
+	if c.BufferLimit <= 0 {
+		c.BufferLimit = 1 << 20
+	}
+	if c.GracePeriod <= 0 {
+		c.GracePeriod = 60 * time.Second
+	}
+	if c.HeartbeatInterval <= 0 {
+		c.HeartbeatInterval = 25 * time.Second
+	}
+	if c.PongTimeout <= 0 {
+		c.PongTimeout = 60 * time.Second
+	}
+	return c
+}
