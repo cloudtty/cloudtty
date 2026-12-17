@@ -1,0 +1,296 @@
+/*
+Copyright 2022.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controllers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/klog/v2"
+	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
+	"github.com/cloudtty/cloudtty/pkg/constants"
+)
+
+const (
+	// defaultBridgeImage is the fallback image for bridge Pods when no image
+	// is configured via WithBridgeConfig. It is intentionally a distinct image
+	// from the legacy ttyd worker image: the bridge binary is a different
+	// process. Deployment charts should pin this explicitly.
+	defaultBridgeImage = "ghcr.io/cloudtty/cloudtty-bridge:latest"
+
+	// bridgeForLabelKey marks a Pod as the bridge helper of a CloudShell.
+	bridgeForLabelKey = "cloudshell.cloudtty.io/bridge-for"
+
+	// Env keys consumed by the bridge process entrypoint.
+	bridgeEnvBackendType = "CLOUDSHELL_BACKEND_TYPE"
+	bridgeEnvBackendCfg  = "CLOUDSHELL_BACKEND_CONFIG"
+	bridgeEnvSessionSpec = "CLOUDSHELL_SESSION_SPEC"
+	bridgeEnvNamespace   = "CLOUDSHELL_NAMESPACE"
+	bridgeEnvName        = "CLOUDSHELL_NAME"
+	bridgeEnvSessionKey  = "CLOUDSHELL_SESSION_KEY"
+
+	// bridgeConditionType is surfaced on status.conditions for backend errors
+	// (unknown type, invalid config). It is display-only.
+	bridgeConditionType = "BackendReady"
+)
+
+// WithBridgeConfig configures the bridge path. Callers may pass an empty
+// image (falls back to defaultBridgeImage) and a nil backendTypes (falls back
+// to the built-in set). This setter is additive: not calling it keeps the
+// legacy-only behaviour byte-for-byte.
+func (c *Controller) WithBridgeConfig(image string, backendTypes map[string]bool) *Controller {
+	c.bridgeImage = image
+	c.backendTypes = backendTypes
+	return c
+}
+
+// isBackendPath reports whether a CloudShell uses the generic backend path.
+// Legacy CRs (Backend unset) always take the original Kubernetes Pod + ttyd
+// path, untouched.
+func isBackendPath(cs *cloudshellv1alpha1.CloudShell) bool {
+	return cs != nil && cs.Spec.Backend != nil
+}
+
+// bridgePodName is deterministic so reconcile is idempotent: one CloudShell
+// maps to exactly one bridge Pod, recreated if deleted.
+func bridgePodName(cs *cloudshellv1alpha1.CloudShell) string {
+	return fmt.Sprintf("cloudshell-bridge-%s", cs.Name)
+}
+
+// bridgeAllowedType validates backend.type against the controller's registry.
+// A nil registry accepts the built-in types:
+//   - substrate: the P1 target adapter (wired in Sub-3)
+//   - echo:      in-process verification backend (Sub-2b)
+//
+// Extra types can be injected via WithBridgeConfig without changing the CRD.
+func bridgeAllowedType(c *Controller, typeName string) bool {
+	if c.backendTypes != nil {
+		return c.backendTypes[typeName]
+	}
+	return typeName == "substrate" || typeName == "echo"
+}
+
+// desiredBridgePod builds the bridge Pod spec. Pure function apart from the
+// owner reference (needs the scheme), so it is straightforward to assert in
+// tests. It mirrors worker Pod shape (7681 port, same selector label) so the
+// existing Service / Ingress / GatewayAPI plumbing is reused unchanged.
+func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev1.Pod, error) {
+	cfgJSON, err := json.Marshal(cs.Spec.Backend.Config)
+	if err != nil {
+		return nil, fmt.Errorf("marshal backend config: %w", err)
+	}
+	sessionJSON, err := json.Marshal(cs.Spec.Session)
+	if err != nil {
+		return nil, fmt.Errorf("marshal session spec: %w", err)
+	}
+
+	image := c.bridgeImage
+	if image == "" {
+		image = defaultBridgeImage
+	}
+
+	labels := map[string]string{
+		// Same label the Service selector expects (see ServiceTmplV1).
+		constants.WorkerOwnerLabelKey: "",
+		constants.WorkerNameLabelKey:  bridgePodName(cs),
+		// Marks this Pod as a bridge helper and ties it to its CloudShell.
+		bridgeForLabelKey: cs.Name,
+	}
+	if cs.UID != "" {
+		labels["cloudshell.cloudtty.io/uid"] = string(cs.UID)
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      bridgePodName(cs),
+			Namespace: cs.Namespace,
+			Labels:    labels,
+		},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{
+					Name:            "bridge",
+					Image:           image,
+					ImagePullPolicy: corev1.PullIfNotPresent,
+					Ports: []corev1.ContainerPort{
+						{Name: "tty-ui", ContainerPort: constants.DefaultServicePort, Protocol: corev1.ProtocolTCP},
+					},
+					Env: []corev1.EnvVar{
+						{Name: bridgeEnvBackendType, Value: cs.Spec.Backend.Type},
+						{Name: bridgeEnvBackendCfg, Value: string(cfgJSON)},
+						{Name: bridgeEnvSessionSpec, Value: string(sessionJSON)},
+						{Name: bridgeEnvNamespace, Value: cs.Namespace},
+						{Name: bridgeEnvName, Value: cs.Name},
+						{Name: bridgeEnvSessionKey, Value: fmt.Sprintf("%s/%s", cs.Namespace, cs.Name)},
+					},
+					Resources: corev1.ResourceRequirements{},
+				},
+			},
+			RestartPolicy: corev1.RestartPolicyNever,
+		},
+	}
+	if c.resources != nil {
+		pod.Spec.Containers[0].Resources = corev1.ResourceRequirements{
+			Limits:   c.resources.Limits,
+			Requests: c.resources.Requests,
+		}
+	}
+	if len(c.nodeSelector) > 0 {
+		pod.Spec.NodeSelector = c.nodeSelector
+	}
+
+	if err := ctrlutil.SetControllerReference(cs, pod, c.Scheme); err != nil {
+		return nil, fmt.Errorf("set owner reference on bridge pod: %w", err)
+	}
+	return pod, nil
+}
+
+// ensureBridgePod creates the bridge Pod if missing. An existing Pod is left
+// untouched — container restarts are not a controller concern.
+func (c *Controller) ensureBridgePod(ctx context.Context, cs *cloudshellv1alpha1.CloudShell) (*corev1.Pod, error) {
+	key := types.NamespacedName{Namespace: cs.Namespace, Name: bridgePodName(cs)}
+	existing := &corev1.Pod{}
+	if err := c.Get(ctx, key, existing); err == nil {
+		return existing, nil
+	} else if !apierrors.IsNotFound(err) {
+		return nil, err
+	}
+
+	pod, err := c.desiredBridgePod(cs)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Create(ctx, pod); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			if err := c.Get(ctx, key, existing); err != nil {
+				return nil, err
+			}
+			return existing, nil
+		}
+		return nil, err
+	}
+	klog.InfoS("bridge pod created", "cloudshell", klog.KObj(cs), "pod", pod.Name)
+	return pod, nil
+}
+
+// setBridgeCondition records a display-only condition on the CloudShell.
+func (c *Controller) setBridgeCondition(ctx context.Context, cs *cloudshellv1alpha1.CloudShell, status metav1.ConditionStatus, reason, message string) {
+	meta.SetStatusCondition(&cs.Status.Conditions, metav1.Condition{
+		Type:               bridgeConditionType,
+		Status:             status,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: cs.Generation,
+	})
+	// Best-effort status write; a failed write must not block reconcile.
+	if err := c.UpdateCloudshellStatus(ctx, cs, cs.Status.Phase); err != nil {
+		klog.ErrorS(err, "failed to update bridge condition", "cloudshell", klog.KObj(cs))
+	}
+}
+
+// syncBridge is the backend-path branch of syncCloudShell. It creates the
+// bridge Pod, reuses the existing route plumbing, and writes status. It never
+// touches the worker pool or the sandbox.
+func (c *Controller) syncBridge(ctx context.Context, cs *cloudshellv1alpha1.CloudShell) (*time.Duration, error) {
+	// TTL timeout mirrors the legacy path: tear down the bridge and either
+	// delete the CR (Cleanup) or mark it Complete.
+	t := nextRequeueTimeDuration(cs)
+	if t != nil && *t < 0 {
+		if err := c.removeBridge(ctx, cs); err != nil {
+			return nil, err
+		}
+		if cs.Spec.Cleanup {
+			return nil, c.Delete(ctx, cs)
+		}
+		return nil, c.UpdateCloudshellStatus(ctx, cs, cloudshellv1alpha1.PhaseCompleted)
+	}
+
+	if !bridgeAllowedType(c, cs.Spec.Backend.Type) {
+		msg := fmt.Sprintf("unsupported backend type %q", cs.Spec.Backend.Type)
+		c.setBridgeCondition(ctx, cs, metav1.ConditionFalse, "UnsupportedBackendType", msg)
+		return nil, c.UpdateCloudshellStatus(ctx, cs, cloudshellv1alpha1.PhaseFailed)
+	}
+
+	pod, err := c.ensureBridgePod(ctx, cs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to ensure bridge pod: %w", err)
+	}
+
+	// Reuse the exact same route logic as the legacy path. The bridge Pod
+	// carries the same selector label and port, so Service/Ingress/GatewayAPI
+	// resources are wired identically and accessURL stays stable.
+	url, err := c.CreateRouteRule(ctx, cs, pod)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create route for bridge: %w", err)
+	}
+	cs.Status.AccessURL = url
+
+	c.setBridgeCondition(ctx, cs, metav1.ConditionTrue, "BridgeReady", "bridge pod is present")
+
+	if cs.Status.LastScheduleTime == nil {
+		now := metav1.Now()
+		cs.Status.LastScheduleTime = &now
+	}
+	if err := c.UpdateCloudshellStatus(ctx, cs, cloudshellv1alpha1.PhaseReady); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// removeBridge is the backend-path branch of removeCloudshell. It deletes the
+// bridge Pod and route but never calls Teardown on the sandbox — cloudtty does
+// not own the sandbox and must not delete it. Substrate helper cleanup (ttyd
+// process injected by the adapter) is wired in Sub-3 via backend Teardown.
+func (c *Controller) removeBridge(ctx context.Context, cs *cloudshellv1alpha1.CloudShell) error {
+	pod := &corev1.Pod{}
+	key := types.NamespacedName{Namespace: cs.Namespace, Name: bridgePodName(cs)}
+	if err := c.Get(ctx, key, pod); err == nil {
+		if err := c.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete bridge pod: %w", err)
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return err
+	}
+
+	// Remove route resources following the same mode switch as the legacy
+	// path: GatewayAPI uses its own HTTPRoute cleanup, everything else uses
+	// removeCloudshellRoute.
+	if cs.Spec.ExposeMode == cloudshellv1alpha1.ExposureGatewayAPI {
+		if err := c.deleteGatewayAPIRoute(ctx, cs); err != nil {
+			return err
+		}
+	} else if err := c.removeCloudshellRoute(ctx, cs); err != nil {
+		return err
+	}
+
+	if err := c.removeFinalizer(cs); err != nil {
+		return err
+	}
+	if cs.Spec.ExposeMode == cloudshellv1alpha1.ExposureGatewayAPI {
+		clearGatewayRouteStatus(cs)
+	}
+	return nil
+}

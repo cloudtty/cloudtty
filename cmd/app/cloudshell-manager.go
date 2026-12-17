@@ -176,6 +176,10 @@ func StartControllers(c *config.Config, stopCh <-chan struct{}) error {
 	}
 	controller := controllers.New(c.Client, c.KubeClient, c.CloudShellClient, c.Kubeconfig, pool, c.CloudShellImage, c.NodeSelector, c.Resources, informer, podInformer,
 		gatewayRouteInformer, c.GatewayAPIGatewayName, c.GatewayAPIGatewayNamespace, c.GatewayAPISectionName)
+	// Configure the generic backend path. Empty BridgeImage falls back to the
+	// package default; nil backendTypes uses the built-in registry (substrate,
+	// echo). Legacy deployments that never set --bridge-image are unaffected.
+	controller.WithBridgeConfig(c.BridgeImage, nil)
 
 	factory.Start(stopCh)
 	informerFactory.Start(stopCh)

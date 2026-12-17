@@ -1,0 +1,189 @@
+/*
+Copyright 2022.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controllers
+
+import (
+	"encoding/json"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
+	"github.com/cloudtty/cloudtty/pkg/constants"
+	"github.com/cloudtty/cloudtty/pkg/utils/gclient"
+)
+
+func backendCloudShell() *cloudshellv1alpha1.CloudShell {
+	return &cloudshellv1alpha1.CloudShell{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo",
+			Namespace: "team-a",
+			UID:       types.UID("uid-1234"),
+		},
+		Spec: cloudshellv1alpha1.CloudShellSpec{
+			Backend: &cloudshellv1alpha1.BackendRef{
+				Type:   "substrate",
+				Config: map[string]string{"atespace": "ate-env", "actor": "tty-demo", "port": "7681"},
+			},
+			Session: &cloudshellv1alpha1.SessionSpec{
+				Shell: "/bin/bash",
+				Cwd:   "/root",
+				Rows:  40,
+				Cols:  120,
+			},
+		},
+	}
+}
+
+func TestIsBackendPath(t *testing.T) {
+	legacy := &cloudshellv1alpha1.CloudShell{}
+	if isBackendPath(legacy) {
+		t.Fatal("legacy CR (Backend=nil) must not take backend path")
+	}
+	if isBackendPath(nil) {
+		t.Fatal("nil CR must not take backend path")
+	}
+	if !isBackendPath(backendCloudShell()) {
+		t.Fatal("CR with Backend set must take backend path")
+	}
+}
+
+func TestBridgePodNameAndSelectorLabel(t *testing.T) {
+	cs := backendCloudShell()
+	if got, want := bridgePodName(cs), "cloudshell-bridge-demo"; got != want {
+		t.Fatalf("bridge pod name: got %q want %q", got, want)
+	}
+}
+
+func TestBridgeAllowedType(t *testing.T) {
+	c := &Controller{}
+	if !bridgeAllowedType(c, "substrate") {
+		t.Fatal("default registry must allow substrate")
+	}
+	if !bridgeAllowedType(c, "echo") {
+		t.Fatal("default registry must allow echo (verification backend)")
+	}
+	if bridgeAllowedType(c, "unknown-backend") {
+		t.Fatal("default registry must reject unknown backend")
+	}
+
+	c = (&Controller{}).WithBridgeConfig("", map[string]bool{"cubesandbox": true})
+	if bridgeAllowedType(c, "substrate") {
+		t.Fatal("injected registry must not implicitly allow substrate")
+	}
+	if !bridgeAllowedType(c, "cubesandbox") {
+		t.Fatal("injected registry must allow cubesandbox")
+	}
+}
+
+func TestDesiredBridgePod(t *testing.T) {
+	cs := backendCloudShell()
+	c := &Controller{Scheme: gclient.NewSchema()}
+
+	pod, err := c.desiredBridgePod(cs)
+	if err != nil {
+		t.Fatalf("desiredBridgePod: %v", err)
+	}
+
+	if pod.Name != "cloudshell-bridge-demo" {
+		t.Fatalf("pod name = %q", pod.Name)
+	}
+	if pod.Namespace != "team-a" {
+		t.Fatalf("pod namespace = %q", pod.Namespace)
+	}
+	if got := pod.Labels[constants.WorkerNameLabelKey]; got != pod.Name {
+		t.Fatalf("selector label %s = %q, want %q", constants.WorkerNameLabelKey, got, pod.Name)
+	}
+	if got := pod.Labels[bridgeForLabelKey]; got != "demo" {
+		t.Fatalf("bridge-for label = %q, want demo", got)
+	}
+	if got := pod.Labels["cloudshell.cloudtty.io/uid"]; got != "uid-1234" {
+		t.Fatalf("uid label = %q, want uid-1234", got)
+	}
+	if got := pod.Spec.Containers[0].Image; got != defaultBridgeImage {
+		t.Fatalf("image = %q, want default %q", got, defaultBridgeImage)
+	}
+	if len(pod.Spec.Containers[0].Ports) != 1 || pod.Spec.Containers[0].Ports[0].ContainerPort != constants.DefaultServicePort {
+		t.Fatalf("bridge ports = %#v", pod.Spec.Containers[0].Ports)
+	}
+	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
+		t.Fatalf("restart policy = %q", pod.Spec.RestartPolicy)
+	}
+	// Owner reference ties lifecycle to the CR (garbage collection safety net).
+	if len(pod.OwnerReferences) != 1 || pod.OwnerReferences[0].Name != "demo" {
+		t.Fatalf("owner refs = %#v", pod.OwnerReferences)
+	}
+
+	env := map[string]string{}
+	for _, e := range pod.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env[bridgeEnvBackendType] != "substrate" {
+		t.Fatalf("backend type env = %q", env[bridgeEnvBackendType])
+	}
+	if env[bridgeEnvSessionKey] != "team-a/demo" {
+		t.Fatalf("session key env = %q", env[bridgeEnvSessionKey])
+	}
+
+	var cfg map[string]string
+	if err := json.Unmarshal([]byte(env[bridgeEnvBackendCfg]), &cfg); err != nil {
+		t.Fatalf("backend config env is not JSON: %v (%q)", err, env[bridgeEnvBackendCfg])
+	}
+	if cfg["actor"] != "tty-demo" || cfg["port"] != "7681" {
+		t.Fatalf("backend config = %#v", cfg)
+	}
+
+	var sess cloudshellv1alpha1.SessionSpec
+	if err := json.Unmarshal([]byte(env[bridgeEnvSessionSpec]), &sess); err != nil {
+		t.Fatalf("session spec env is not JSON: %v (%q)", err, env[bridgeEnvSessionSpec])
+	}
+	if sess.Shell != "/bin/bash" || sess.Rows != 40 || sess.Cols != 120 {
+		t.Fatalf("session spec = %#v", sess)
+	}
+}
+
+func TestDesiredBridgePodExplicitImage(t *testing.T) {
+	cs := backendCloudShell()
+	c := (&Controller{Scheme: gclient.NewSchema()}).WithBridgeConfig("registry.example/bridge:v1", nil)
+	pod, err := c.desiredBridgePod(cs)
+	if err != nil {
+		t.Fatalf("desiredBridgePod: %v", err)
+	}
+	if got := pod.Spec.Containers[0].Image; got != "registry.example/bridge:v1" {
+		t.Fatalf("image = %q, want explicit image", got)
+	}
+}
+
+func TestBridgePodByteStable(t *testing.T) {
+	cs := backendCloudShell()
+	c := &Controller{Scheme: gclient.NewSchema()}
+	a, err := c.desiredBridgePod(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.desiredBridgePod(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aJSON, _ := json.Marshal(a)
+	bJSON, _ := json.Marshal(b)
+	if string(aJSON) != string(bJSON) {
+		t.Fatalf("desiredBridgePod is not deterministic:\n%s\n%s", aJSON, bJSON)
+	}
+}

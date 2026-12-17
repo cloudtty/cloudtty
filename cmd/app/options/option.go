@@ -57,6 +57,7 @@ type Options struct {
 	CoreWorkerLimit            int
 	MaxWorkerLimit             int
 	ClouShellImage             string
+	BridgeImage                string
 	NodeSelector               map[string]string
 	Resources                  cloudshellv1alpha1.ResourceSetting
 	GatewayAPIGatewayName      string
@@ -109,6 +110,7 @@ func (o *Options) Flags() cliflag.NamedFlagSets {
 	genericfs.IntVar(&o.CoreWorkerLimit, "core-worker-limit", 5, "The core limit of worker pool.")
 	genericfs.IntVar(&o.MaxWorkerLimit, "max-worker-limit", 10, "The max limit of worker pool.")
 	genericfs.StringVar(&o.ClouShellImage, "cloudshell-image", "", "The cloudshell image.")
+	genericfs.StringVar(&o.BridgeImage, "bridge-image", "", "The bridge image used by the generic backend path.")
 	genericfs.StringToStringVar(&o.NodeSelector, "cloudshell-node-selector", o.NodeSelector, "The cloudshell node selector.")
 	genericfs.Var(&o.Resources, "cloudshell-resources", "The cloudshell resources.")
 	genericfs.StringVar(&o.GatewayAPIGatewayName, "gateway-api-gateway-name", "", "Name of the Gateway used by CloudShells with GatewayAPI exposure.")
@@ -187,6 +189,7 @@ func (o *Options) Config() (*config.Config, error) {
 		CoreWorkerLimit:            o.CoreWorkerLimit,
 		MaxWorkerLimit:             o.MaxWorkerLimit,
 		CloudShellImage:            o.ClouShellImage,
+		BridgeImage:                o.BridgeImage,
 		NodeSelector:               o.NodeSelector,
 		Resources:                  &o.Resources,
 		GatewayAPIGatewayName:      o.GatewayAPIGatewayName,

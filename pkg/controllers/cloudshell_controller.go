@@ -96,6 +96,11 @@ type Controller struct {
 	gatewayAPIGatewayName      string
 	gatewayAPIGatewayNamespace string
 	gatewayAPISectionName      string
+
+	// Bridge path settings. Empty values fall back to package defaults, so
+	// existing deployments behave exactly as before (legacy path only).
+	bridgeImage  string
+	backendTypes map[string]bool
 }
 
 func New(client client.Client, kubeClient kubernetes.Interface, cloudshellClient cloudshellclientset.Interface, config *rest.Config, wp *worerkpool.WorkerPool, cloudshellImage string,
@@ -334,6 +339,9 @@ func (c *Controller) syncHandler(ctx context.Context, key string) (*time.Duratio
 	}
 
 	if !cloudShell.DeletionTimestamp.IsZero() {
+		if isBackendPath(cloudShell) {
+			return nil, c.removeBridge(ctx, cloudShell)
+		}
 		return nil, c.removeCloudshell(ctx, cloudShell)
 	}
 
@@ -341,6 +349,12 @@ func (c *Controller) syncHandler(ctx context.Context, key string) (*time.Duratio
 	// fill this default values to cloudshell after calling "syncCloudShell".
 	if err := c.ensureCloudShell(ctx, cloudShell); err != nil {
 		return nil, err
+	}
+
+	// Generic backend path: one bridge Pod per CloudShell. Legacy CRs (Backend
+	// unset) take the original Kubernetes Pod + ttyd path, untouched.
+	if isBackendPath(cloudShell) {
+		return c.syncBridge(ctx, cloudShell)
 	}
 
 	return c.syncCloudShell(ctx, cloudShell)
@@ -527,60 +541,17 @@ func (c *Controller) StartupWorkerFor(ctx context.Context, cloudshell *cloudshel
 
 func (c *Controller) StartupWorker(_ context.Context, cloudshell *cloudshellv1alpha1.CloudShell, kubeConfigByte []byte) error {
 	// TODO: Some extra logic in order to upload and download files.
-	var podName, namespace, container, serverBufferSize, ps1, pingInterval, clientOptionsStr, credential string
-	serverBufferSize = c.ttydServiceBufferSize
-	pingInterval = c.ttydPingInterval
-	for _, env := range cloudshell.Spec.Env {
-		switch env.Name {
-		case "POD_NAME":
-			podName = env.Value
-		case "POD_NAMESPACE":
-			namespace = env.Value
-		case "CONTAINER":
-			container = env.Value
-		case "TTYD_SERVER_BUFFER_SIZE":
-			serverBufferSize = env.Value
-		case "TTYD_PING_INTERVAL":
-			pingInterval = env.Value
-		case "TTYD_CREDENTIAL":
-			credential = env.Value
-		case "PS1":
-			ps1 = env.Value
-		}
+	args, err := BuildTTYDArgs(cloudshell, string(kubeConfigByte), TTYDDefaults{
+		ServerBufferSize: c.ttydServiceBufferSize,
+		PingInterval:     c.ttydPingInterval,
+	})
+	if err != nil {
+		return err
 	}
 
-	// clientOptions is a map, convert it to string, the pattern is "k1=v1|k2=v2|..."
-	// If k or v contains a delimiter(|), return an error.
-	if clientOptions := cloudshell.Spec.TtydClientOptions; clientOptions != nil {
-		var clientOptionsSlice []string
-		for k, v := range clientOptions {
-			if strings.Contains(k, ClientOptionsDelimiter) || strings.Contains(v, ClientOptionsDelimiter) {
-				return errors.New("clientOptions key or value contains delimiter(|)")
-			}
-			clientOptionsSlice = append(clientOptionsSlice, fmt.Sprintf("%s=%s", k, v))
-		}
-		clientOptionsStr = strings.Join(clientOptionsSlice, ClientOptionsDelimiter)
-	}
-
-	klog.InfoS("Cloudshell config", "cloudshell.name", cloudshell.Name, "CommandAction", cloudshell.Spec.CommandAction,
-		"serverBufferSize", serverBufferSize, "pingInterval", pingInterval, "clientOptions", clientOptionsStr, "credential", credential)
 	// start ttyd, ttyd args passed as shell parameter
 	// case: ttydCommand := []string{"/usr/lib/ttyd/startup.sh", "${KUBECONFIG}" "${ONCE}", "${URLARG}", "${COMMAND}"}
-	ttydCommand := []string{
-		startupScriptPath,                  // $0 startup.sh
-		string(kubeConfigByte),             // $1 kubeconfig
-		fmt.Sprint(cloudshell.Spec.Once),   // $2 once
-		fmt.Sprint(cloudshell.Spec.UrlArg), // $3 urlArg
-		cloudshell.Spec.CommandAction,      // $4 command
-		podName,                            // $5 podName
-		namespace,                          // $6 namespace
-		container,                          // $7 container
-		ps1,                                // $8 ps1
-		serverBufferSize,                   // $9 serverBufferSize
-		pingInterval,                       // $10 pingInterval
-		clientOptionsStr,                   // $11 clientOptions
-		credential,                         // $12 credential
-	}
+	ttydCommand := append([]string{startupScriptPath}, args...)
 	return execCommand(cloudshell, ttydCommand, c.config)
 }
 

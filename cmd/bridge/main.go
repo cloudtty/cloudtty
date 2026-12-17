@@ -1,0 +1,156 @@
+/*
+Copyright 2022.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Command bridge runs the browser-facing WebSocket server inside the bridge
+// Pod. One process serves one CloudShell. All backend config arrives via env
+// injected by the controller (see pkg/controllers/bridge.go).
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"k8s.io/klog/v2"
+
+	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
+	"github.com/cloudtty/cloudtty/pkg/backends"
+	"github.com/cloudtty/cloudtty/pkg/backends/echo"
+	"github.com/cloudtty/cloudtty/pkg/bridge"
+)
+
+const (
+	envBackendType = "CLOUDSHELL_BACKEND_TYPE"
+	envBackendCfg  = "CLOUDSHELL_BACKEND_CONFIG"
+	envSessionSpec = "CLOUDSHELL_SESSION_SPEC"
+	envNamespace   = "CLOUDSHELL_NAMESPACE"
+	envName        = "CLOUDSHELL_NAME"
+	envSessionKey  = "CLOUDSHELL_SESSION_KEY"
+	envListenAddr  = "BRIDGE_LISTEN_ADDR"
+)
+
+func main() {
+	klog.InitFlags(nil)
+	addr := os.Getenv(envListenAddr)
+	if addr == "" {
+		addr = ":7681"
+	}
+
+	backendType := os.Getenv(envBackendType)
+	if backendType == "" {
+		klog.Fatalf("missing %s", envBackendType)
+	}
+
+	reg := bridge.NewRegistry(bridge.Config{})
+
+	// Backend registry. Adapters are compiled into the bridge process.
+	//   echo     : in-process echo backend for protocol verification (Sub-2b).
+	//   substrate: Sub-3 — inject ttyd + connect to its WS; not wired yet.
+	switch backendType {
+	case "echo":
+		reg.Register("echo", echo.New())
+	case "substrate":
+		// Sub-3 wires the substrate adapter here. Until then, fail loudly at
+		// startup rather than accept sessions that can never open.
+		klog.Fatalf("backend type %q is not registered yet (wired in Sub-3)", backendType)
+	default:
+		klog.Fatalf("unsupported backend type %q", backendType)
+	}
+
+	resolver := envResolver()
+	mux := http.NewServeMux()
+	// The frontend connects to <route-path>/ws; Ingress/VirtualService rewrite
+	// strips the route prefix, so the bridge sees exactly /ws.
+	mux.Handle("/ws", bridge.NewServer(reg, resolver, bridge.Config{}).Handler())
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	klog.InfoS("bridge server starting", "addr", addr, "backend", backendType)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		klog.Fatalf("bridge server failed: %v", err)
+	}
+}
+
+// envResolver builds a bridge.Resolver from the env injected by the
+// controller. One bridge Pod serves one CloudShell, so the target is fixed for
+// the process lifetime; the request path is still checked for sanity.
+func envResolver() bridge.Resolver {
+	typeName := os.Getenv(envBackendType)
+	namespace := os.Getenv(envNamespace)
+	name := os.Getenv(envName)
+	sessionKey := os.Getenv(envSessionKey)
+	if sessionKey == "" {
+		sessionKey = namespace + "/" + name
+	}
+
+	ref := backends.SandboxRef{
+		Backend:   typeName,
+		Namespace: namespace,
+		Name:      name,
+		Config:    parseStringMap(os.Getenv(envBackendCfg)),
+	}
+	opts := parseOpenOptions(os.Getenv(envSessionSpec))
+
+	return func(_ *http.Request) (bridge.ResolvedTarget, error) {
+		if ref.Backend == "" {
+			return bridge.ResolvedTarget{}, fmt.Errorf("backend type is empty")
+		}
+		return bridge.ResolvedTarget{
+			SessionKey: sessionKey,
+			Ref:        ref,
+			Opts:       opts,
+		}, nil
+	}
+}
+
+func parseStringMap(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		klog.ErrorS(err, "failed to parse string map from env", "raw", raw)
+		return nil
+	}
+	return m
+}
+
+func parseOpenOptions(raw string) backends.OpenOptions {
+	opts := backends.OpenOptions{}
+	if raw == "" {
+		return opts
+	}
+	var spec cloudshellv1alpha1.SessionSpec
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		klog.ErrorS(err, "failed to parse session spec from env", "raw", raw)
+		return opts
+	}
+	opts.Shell = spec.Shell
+	opts.Cwd = spec.Cwd
+	opts.Env = spec.Env
+	opts.Rows = spec.Rows
+	opts.Cols = spec.Cols
+	return opts
+}

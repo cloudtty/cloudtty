@@ -21,6 +21,7 @@ type Config struct {
 	CoreWorkerLimit            int
 	MaxWorkerLimit             int
 	CloudShellImage            string
+	BridgeImage                string
 	NodeSelector               map[string]string
 	Resources                  *cloudshellv1alpha1.ResourceSetting
 	GatewayAPIGatewayName      string
