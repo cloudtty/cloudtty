@@ -77,10 +77,14 @@ func main() {
 	// The frontend connects to <route-path>/ws; Ingress/VirtualService rewrite
 	// strips the route prefix, so the bridge sees exactly /ws.
 	mux.Handle("/ws", bridge.NewServer(reg, resolver, bridge.Config{}).Handler())
+	mux.Handle("/token", bridge.TokenHandler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	// Catch-all: serve the embedded terminal frontend. The frontend builds
+	// its WS URL from the current path, so / and any Ingress prefix work.
+	mux.Handle("/", bridge.FrontendHandler())
 
 	klog.InfoS("bridge server starting", "addr", addr, "backend", backendType)
 	srv := &http.Server{
