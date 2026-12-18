@@ -38,8 +38,16 @@ const (
 
 	// SandboxRef config keys. The controller fills these from the CR; direct
 	// testing can set them by hand. Values override Config defaults.
-	RefKeyEndpoint = "endpoint" // envd/proxy base URL, e.g. http://172.16.176.14:20088
-	RefKeyToken    = "token"    // optional bearer token
+	RefKeyEndpoint  = "endpoint"  // envd/proxy base URL, e.g. http://172.16.176.14:20088
+	RefKeyToken     = "token"     // optional bearer token
+	RefKeySandboxID = "sandboxID" // CubeSandbox sandbox id; enables cube-proxy Host routing
+	RefKeyEnvDPort  = "envdPort"  // guest port in the proxy Host (default 49983)
+
+	// DefaultEnvDPort is the guest-side envd port used in cube-proxy's
+	// "<port>-<sandboxID>.cube-proxy" Host header.
+	DefaultEnvDPort = "49983"
+	// proxyDomain is the fixed suffix cube-proxy recognizes on this cluster.
+	proxyDomain = "cube-proxy"
 )
 
 // Config carries the deployment-specific bits of the CubeSandbox adapter.
@@ -52,6 +60,14 @@ type Config struct {
 	// if cube-proxy expects a different header, wrap the endpoint behind a
 	// sidecar rather than teaching the adapter proxy-specific auth.
 	Token string
+	// SandboxID, when set, makes every request carry
+	// "Host: <EnvDPort>-<SandboxID>.cube-proxy" so cube-proxy routes to the
+	// right sandbox. A SandboxRef may override it with RefKeySandboxID.
+	// Leave empty for direct host_port access (PoC / debugging).
+	SandboxID string
+	// EnvDPort is the guest port in that Host header (default 49983).
+	// A SandboxRef may override it with RefKeyEnvDPort.
+	EnvDPort string
 	// Shell / Args are the defaults when OpenOptions leaves them empty.
 	Shell string
 	Args  []string
@@ -86,6 +102,27 @@ func (c Config) endpointFor(ref backends.SandboxRef) string {
 
 func (c Config) tokenFor(ref backends.SandboxRef) string {
 	return firstNonEmpty(ref.Config[RefKeyToken], c.Token)
+}
+
+// sandboxIDFor resolves the sandbox id used for cube-proxy Host routing.
+func (c Config) sandboxIDFor(ref backends.SandboxRef) string {
+	return firstNonEmpty(ref.Config[RefKeySandboxID], c.SandboxID)
+}
+
+// envDPortFor resolves the guest port embedded in the proxy Host header.
+func (c Config) envDPortFor(ref backends.SandboxRef) string {
+	return firstNonEmpty(ref.Config[RefKeyEnvDPort], c.EnvDPort, DefaultEnvDPort)
+}
+
+// hostFor builds the cube-proxy routing Host header for a sandbox. It returns
+// "" when no sandbox id is configured, meaning callers should not set req.Host
+// at all (direct host_port access keeps the endpoint's own host).
+func (c Config) hostFor(ref backends.SandboxRef) string {
+	sid := c.sandboxIDFor(ref)
+	if sid == "" {
+		return ""
+	}
+	return c.envDPortFor(ref) + "-" + sid + "." + proxyDomain
 }
 
 func firstNonEmpty(values ...string) string {
