@@ -79,6 +79,9 @@ func TestBridgeAllowedType(t *testing.T) {
 	if !bridgeAllowedType(c, "echo") {
 		t.Fatal("default registry must allow echo (verification backend)")
 	}
+	if !bridgeAllowedType(c, "cubesandbox") {
+		t.Fatal("default registry must allow cubesandbox (Sub-4 adapter)")
+	}
 	if bridgeAllowedType(c, "unknown-backend") {
 		t.Fatal("default registry must reject unknown backend")
 	}

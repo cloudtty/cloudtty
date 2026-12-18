@@ -82,15 +82,16 @@ func bridgePodName(cs *cloudshellv1alpha1.CloudShell) string {
 
 // bridgeAllowedType validates backend.type against the controller's registry.
 // A nil registry accepts the built-in types:
-//   - substrate: the P1 target adapter (wired in Sub-3)
-//   - echo:      in-process verification backend (Sub-2b)
+//   - substrate:   the P1 target adapter (wired in Sub-3)
+//   - echo:        in-process verification backend (Sub-2b)
+//   - cubesandbox: CubeSandbox envd adapter (wired in Sub-4)
 //
 // Extra types can be injected via WithBridgeConfig without changing the CRD.
 func bridgeAllowedType(c *Controller, typeName string) bool {
 	if c.backendTypes != nil {
 		return c.backendTypes[typeName]
 	}
-	return typeName == "substrate" || typeName == "echo"
+	return typeName == "substrate" || typeName == "echo" || typeName == "cubesandbox"
 }
 
 // desiredBridgePod builds the bridge Pod spec. Pure function apart from the
