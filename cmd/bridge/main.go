@@ -47,9 +47,11 @@ const (
 	// CubeSandbox deployment knobs. Endpoint/token are defaults: per-sandbox
 	// values in CLOUDSHELL_BACKEND_CONFIG override them via SandboxRef.Config,
 	// so how envd/cube-proxy is reached stays a deployment concern.
-	envCubeEndpoint = "CUBESANDBOX_ENDPOINT"
-	envCubeToken    = "CUBESANDBOX_TOKEN"
-	envCubeShell    = "CUBESANDBOX_SHELL"
+	envCubeEndpoint  = "CUBESANDBOX_ENDPOINT"
+	envCubeToken     = "CUBESANDBOX_TOKEN"
+	envCubeShell     = "CUBESANDBOX_SHELL"
+	envCubeSandboxID = "CUBESANDBOX_SANDBOX_ID" // enables cube-proxy Host routing
+	envCubeEnvDPort  = "CUBESANDBOX_ENVD_PORT"  // guest port in the proxy Host
 )
 
 func main() {
@@ -175,8 +177,10 @@ func parseOpenOptions(raw string) backends.OpenOptions {
 // parsed into SandboxRef.Config) take precedence per sandbox.
 func cubesandboxConfig() cubesandbox.Config {
 	return cubesandbox.Config{
-		Endpoint: os.Getenv(envCubeEndpoint),
-		Token:    os.Getenv(envCubeToken),
-		Shell:    os.Getenv(envCubeShell),
+		Endpoint:  os.Getenv(envCubeEndpoint),
+		Token:     os.Getenv(envCubeToken),
+		Shell:     os.Getenv(envCubeShell),
+		SandboxID: os.Getenv(envCubeSandboxID),
+		EnvDPort:  os.Getenv(envCubeEnvDPort),
 	}
 }

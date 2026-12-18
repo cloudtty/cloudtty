@@ -37,6 +37,7 @@ type session struct {
 	client   *client
 	endpoint string
 	token    string
+	host     string // cube-proxy routing Host ("" for direct host_port)
 
 	body io.ReadCloser // the long-lived Start/Connect response stream
 	fr   *frameReader  // reader already advanced past the first frame by Open
@@ -53,7 +54,7 @@ var _ backends.TerminalSession = (*session)(nil)
 // reader already advanced past that first frame; passing it at construction
 // (rather than setting it later) avoids a race where pump reads from a fresh
 // reader and loses bytes buffered behind the first frame.
-func newSession(pid int64, ctx context.Context, cancel context.CancelFunc, c *client, endpoint, token string, body io.ReadCloser, fr *frameReader) *session {
+func newSession(pid int64, ctx context.Context, cancel context.CancelFunc, c *client, endpoint, token, host string, body io.ReadCloser, fr *frameReader) *session {
 	s := &session{
 		id:       fmt.Sprintf("cubesandbox-%d", pid),
 		pid:      pid,
@@ -62,6 +63,7 @@ func newSession(pid int64, ctx context.Context, cancel context.CancelFunc, c *cl
 		client:   c,
 		endpoint: endpoint,
 		token:    token,
+		host:     host,
 		body:     body,
 		fr:       fr,
 		out:      make(chan backends.OutputChunk, 64),
@@ -156,7 +158,7 @@ func (s *session) Write(data []byte) error {
 		return fmt.Errorf("session %s is closed", s.id)
 	default:
 	}
-	_, err := s.client.unary(s.ctx, s.endpoint, s.token, methodInput, map[string]interface{}{
+	_, err := s.client.unary(s.ctx, s.endpoint, s.token, s.host, methodInput, map[string]interface{}{
 		"process": map[string]interface{}{"pid": s.pid},
 		"input":   map[string]interface{}{"pty": base64.StdEncoding.EncodeToString(data)},
 	})
@@ -170,7 +172,7 @@ func (s *session) Resize(rows, cols uint16) error {
 		return fmt.Errorf("session %s is closed", s.id)
 	default:
 	}
-	_, err := s.client.unary(s.ctx, s.endpoint, s.token, methodUpdate, map[string]interface{}{
+	_, err := s.client.unary(s.ctx, s.endpoint, s.token, s.host, methodUpdate, map[string]interface{}{
 		"process": map[string]interface{}{"pid": s.pid},
 		"pty":     ptyConfig{Size: ptySize{Cols: cols, Rows: rows}},
 	})
@@ -195,7 +197,7 @@ func (s *session) Signal(sig backends.Signal) error {
 		return fmt.Errorf("session %s is closed", s.id)
 	default:
 	}
-	_, err := s.client.unary(s.ctx, s.endpoint, s.token, methodSignal, map[string]interface{}{
+	_, err := s.client.unary(s.ctx, s.endpoint, s.token, s.host, methodSignal, map[string]interface{}{
 		"process": map[string]interface{}{"pid": s.pid},
 		"signal":  name,
 	})
@@ -209,7 +211,7 @@ func (s *session) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.done)
 		// Kill the shell before cancelling so the RPC still has a live ctx.
-		_, _ = s.client.unary(s.ctx, s.endpoint, s.token, methodSignal, map[string]interface{}{
+		_, _ = s.client.unary(s.ctx, s.endpoint, s.token, s.host, methodSignal, map[string]interface{}{
 			"process": map[string]interface{}{"pid": s.pid},
 			"signal":  "SIGNAL_SIGKILL",
 		})

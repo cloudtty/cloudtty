@@ -48,6 +48,23 @@ type fakeEnvD struct {
 
 	signalCh chan string
 	listRaw  string
+
+	hosts []string // r.Host of every request, for cube-proxy routing tests
+}
+
+func (f *fakeEnvD) recordHost(r *http.Request) {
+	f.mu.Lock()
+	f.hosts = append(f.hosts, r.Host)
+	f.mu.Unlock()
+}
+
+func (f *fakeEnvD) lastHost() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.hosts) == 0 {
+		return ""
+	}
+	return f.hosts[len(f.hosts)-1]
 }
 
 func newFakeEnvD() *fakeEnvD {
@@ -61,6 +78,7 @@ func newFakeEnvD() *fakeEnvD {
 
 func (f *fakeEnvD) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.recordHost(r)
 		switch {
 		case r.URL.Path == "/health":
 			w.WriteHeader(f.healthCode)

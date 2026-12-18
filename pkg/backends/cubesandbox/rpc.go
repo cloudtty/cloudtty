@@ -141,14 +141,20 @@ func newClient(h *http.Client) *client {
 	return &client{http: h}
 }
 
-func (c *client) authorize(req *http.Request, token string) {
+// applyRequestHeaders sets the optional bearer token and cube-proxy routing
+// Host. req.Host must be used (not Header.Set("Host")): Go's http.Client
+// ignores a Host header set via Header and sends the URL host instead.
+func (c *client) applyRequestHeaders(req *http.Request, token, host string) {
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if host != "" {
+		req.Host = host
 	}
 }
 
 // unary posts a bare-JSON body and returns the response body.
-func (c *client) unary(ctx context.Context, endpoint, token, method string, payload interface{}) ([]byte, error) {
+func (c *client) unary(ctx context.Context, endpoint, token, host, method string, payload interface{}) ([]byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -159,7 +165,7 @@ func (c *client) unary(ctx context.Context, endpoint, token, method string, payl
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	c.authorize(req, token)
+	c.applyRequestHeaders(req, token, host)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s rpc: %w", method, err)
@@ -177,7 +183,7 @@ func (c *client) unary(ctx context.Context, endpoint, token, method string, payl
 
 // stream opens a server-streaming RPC with one enveloped request frame. The
 // caller owns the returned ReadCloser and must close it to stop the stream.
-func (c *client) stream(ctx context.Context, endpoint, token, method string, payload interface{}) (io.ReadCloser, error) {
+func (c *client) stream(ctx context.Context, endpoint, token, host, method string, payload interface{}) (io.ReadCloser, error) {
 	frame, err := envelope(payload)
 	if err != nil {
 		return nil, err
@@ -189,7 +195,7 @@ func (c *client) stream(ctx context.Context, endpoint, token, method string, pay
 	}
 	req.Header.Set("Content-Type", "application/connect+json")
 	req.Header.Set("Connect-Protocol-Version", "1")
-	c.authorize(req, token)
+	c.applyRequestHeaders(req, token, host)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s stream: %w", method, err)
@@ -203,12 +209,12 @@ func (c *client) stream(ctx context.Context, endpoint, token, method string, pay
 }
 
 // health checks envd's /health endpoint; 204 (or 200) means ready.
-func (c *client) health(ctx context.Context, endpoint, token string) error {
+func (c *client) health(ctx context.Context, endpoint, token, host string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
 	if err != nil {
 		return err
 	}
-	c.authorize(req, token)
+	c.applyRequestHeaders(req, token, host)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("envd health: %w", err)

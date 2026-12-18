@@ -46,7 +46,7 @@ func New(cfg Config) *Backend {
 // not create, pause or delete the sandbox. Snapshot restore / auto-resume, if
 // the platform needs it, is CubeSandbox's own lifecycle concern.
 func (b *Backend) Ready(ctx context.Context, ref backends.SandboxRef) error {
-	return b.client.health(ctx, b.cfg.endpointFor(ref), b.cfg.tokenFor(ref))
+	return b.client.health(ctx, b.cfg.endpointFor(ref), b.cfg.tokenFor(ref), b.cfg.hostFor(ref))
 }
 
 // Capabilities reports a real PTY with live resize and TERM/KILL signals.
@@ -68,6 +68,7 @@ func (b *Backend) Capabilities(context.Context, backends.SandboxRef) (backends.C
 func (b *Backend) Open(ctx context.Context, ref backends.SandboxRef, opts backends.OpenOptions) (backends.TerminalSession, error) {
 	endpoint := b.cfg.endpointFor(ref)
 	token := b.cfg.tokenFor(ref)
+	host := b.cfg.hostFor(ref)
 
 	shell, args := b.cfg.Shell, b.cfg.Args
 	if opts.Shell != "" {
@@ -85,7 +86,7 @@ func (b *Backend) Open(ctx context.Context, ref backends.SandboxRef, opts backen
 	}
 
 	streamCtx, cancel := context.WithCancel(ctx)
-	body, err := b.client.stream(streamCtx, endpoint, token, methodStart, processRequest{
+	body, err := b.client.stream(streamCtx, endpoint, token, host, methodStart, processRequest{
 		Process: processRef{Cmd: shell, Args: args},
 		PTY:     &ptyConfig{Size: ptySize{Cols: cols, Rows: rows}},
 		Stdin:   false,
@@ -122,7 +123,7 @@ func (b *Backend) Open(ctx context.Context, ref backends.SandboxRef, opts backen
 
 	// The session pump must read from the same frame reader so bytes buffered
 	// after the first frame are not lost.
-	return newSession(pid, streamCtx, cancel, b.client, endpoint, token, body, fr), nil
+	return newSession(pid, streamCtx, cancel, b.client, endpoint, token, host, body, fr), nil
 }
 
 // Attach is intentionally unsupported this round. envd's Connect RPC can
@@ -137,7 +138,7 @@ func (b *Backend) Attach(context.Context, backends.SandboxRef, string) (backends
 // intentionally parsed loosely: exact fields are not needed by the bridge
 // (status rebuild is best-effort), and envd versions may differ.
 func (b *Backend) List(ctx context.Context, ref backends.SandboxRef) ([]backends.SessionInfo, error) {
-	raw, err := b.client.unary(ctx, b.cfg.endpointFor(ref), b.cfg.tokenFor(ref), methodList, map[string]interface{}{})
+	raw, err := b.client.unary(ctx, b.cfg.endpointFor(ref), b.cfg.tokenFor(ref), b.cfg.hostFor(ref), methodList, map[string]interface{}{})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +152,7 @@ func (b *Backend) Close(ctx context.Context, ref backends.SandboxRef, sessionID 
 	if !ok {
 		return nil // unknown id: nothing to close (idempotent)
 	}
-	_, err := b.client.unary(ctx, b.cfg.endpointFor(ref), b.cfg.tokenFor(ref), methodSignal, map[string]interface{}{
+	_, err := b.client.unary(ctx, b.cfg.endpointFor(ref), b.cfg.tokenFor(ref), b.cfg.hostFor(ref), methodSignal, map[string]interface{}{
 		"process": map[string]interface{}{"pid": pid},
 		"signal":  "SIGNAL_SIGKILL",
 	})
