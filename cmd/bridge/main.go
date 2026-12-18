@@ -30,6 +30,7 @@ import (
 
 	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
 	"github.com/cloudtty/cloudtty/pkg/backends"
+	"github.com/cloudtty/cloudtty/pkg/backends/cubesandbox"
 	"github.com/cloudtty/cloudtty/pkg/backends/echo"
 	"github.com/cloudtty/cloudtty/pkg/bridge"
 )
@@ -41,7 +42,14 @@ const (
 	envNamespace   = "CLOUDSHELL_NAMESPACE"
 	envName        = "CLOUDSHELL_NAME"
 	envSessionKey  = "CLOUDSHELL_SESSION_KEY"
-	envListenAddr  = "BRIDGE_LISTEN_ADDR"
+	envListenAddr = "BRIDGE_LISTEN_ADDR"
+
+	// CubeSandbox deployment knobs. Endpoint/token are defaults: per-sandbox
+	// values in CLOUDSHELL_BACKEND_CONFIG override them via SandboxRef.Config,
+	// so how envd/cube-proxy is reached stays a deployment concern.
+	envCubeEndpoint = "CUBESANDBOX_ENDPOINT"
+	envCubeToken    = "CUBESANDBOX_TOKEN"
+	envCubeShell    = "CUBESANDBOX_SHELL"
 )
 
 func main() {
@@ -59,8 +67,9 @@ func main() {
 	reg := bridge.NewRegistry(bridge.Config{})
 
 	// Backend registry. Adapters are compiled into the bridge process.
-	//   echo     : in-process echo backend for protocol verification (Sub-2b).
-	//   substrate: Sub-3 — inject ttyd + connect to its WS; not wired yet.
+	//   echo        : in-process echo backend for protocol verification (Sub-2b).
+	//   substrate   : Sub-3 — inject ttyd + connect to its WS.
+	//   cubesandbox : Sub-4 — envd process.Process Connect-RPC.
 	switch backendType {
 	case "echo":
 		reg.Register("echo", echo.New())
@@ -68,6 +77,8 @@ func main() {
 		// Sub-3 wires the substrate adapter here. Until then, fail loudly at
 		// startup rather than accept sessions that can never open.
 		klog.Fatalf("backend type %q is not registered yet (wired in Sub-3)", backendType)
+	case "cubesandbox":
+		reg.Register("cubesandbox", cubesandbox.New(cubesandboxConfig()))
 	default:
 		klog.Fatalf("unsupported backend type %q", backendType)
 	}
@@ -157,4 +168,15 @@ func parseOpenOptions(raw string) backends.OpenOptions {
 	opts.Rows = spec.Rows
 	opts.Cols = spec.Cols
 	return opts
+}
+
+// cubesandboxConfig builds the adapter config from deployment env. Endpoint
+// and token are only defaults; CLOUDSHELL_BACKEND_CONFIG values (already
+// parsed into SandboxRef.Config) take precedence per sandbox.
+func cubesandboxConfig() cubesandbox.Config {
+	return cubesandbox.Config{
+		Endpoint: os.Getenv(envCubeEndpoint),
+		Token:    os.Getenv(envCubeToken),
+		Shell:    os.Getenv(envCubeShell),
+	}
 }
