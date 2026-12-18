@@ -1,0 +1,24 @@
+# Lightweight bridge image for CubeSandbox (and echo) backends.
+#
+# Unlike Dockerfile (the substrate image), this runtime carries no substrate
+# tooling: no ate-env, no kubectl-ate, no ttyd. The CubeSandbox adapter is a
+# pure Go HTTP client that speaks Connect-RPC to envd / cube-proxy, so the
+# image only needs the bridge binary and CA certificates. substrate is still
+# compiled into the binary (all backends share one main.go) but its case is
+# inert without those executables; use the other image for substrate.
+#
+# Build context is the repository root. Cross-compile the binary on the host
+# first (Go's native cross-compiler avoids QEMU segfaults seen in the in-Docker
+# builder on arm64 Macs):
+#
+#   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor \
+#     -ldflags="-s -w" -o docker/bridge/bin/bridge-linux-amd64 ./cmd/bridge
+#   docker build --platform linux/amd64 \
+#     -f docker/bridge/Dockerfile.cubesandbox -t <image> .
+#
+# gcr.io/distroless/base:nonroot already contains CA certificates (needed if
+# envd/cube-proxy is reached over HTTPS) and runs as a non-root user.
+FROM gcr.io/distroless/base:nonroot
+COPY docker/bridge/bin/bridge-linux-amd64 /bin/bridge
+EXPOSE 7681
+ENTRYPOINT ["/bin/bridge"]
