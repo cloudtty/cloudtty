@@ -2,13 +2,16 @@ package internal
 
 import (
 	"errors"
+	"fmt"
 	"math/rand"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -56,8 +59,17 @@ type TestSuite struct {
 	PathToCompiledTest string
 	CompilationError   error
 
+	// GoTestEntrypoint is the name of the Test function that calls RunSpecs, when the CLI could determine it at compile time
+	GoTestEntrypoint string
+
 	HasProgrammaticFocus bool
 	State                TestSuiteState
+
+	// ReportPrefix names this suite's reports among the suites of a run; NamespacedName when empty
+	ReportPrefix string
+
+	// ReportOfVanishedPrimaryProc is the report of a parallel run in which process 1 exited without reporting the end of its suite, and so wrote no report
+	ReportOfVanishedPrimaryProc *types.Report
 }
 
 func (ts TestSuite) AbsPath() string {
@@ -74,6 +86,29 @@ func (ts TestSuite) NamespacedName() string {
 		return ts.PackageName
 	}
 	return name
+}
+
+func (ts TestSuite) reportPrefix() string {
+	if ts.ReportPrefix != "" {
+		return ts.ReportPrefix
+	}
+	return ts.NamespacedName()
+}
+
+// AssignReportPrefixes gives suites that share a NamespacedName distinct report prefixes: _2, _3 ... in suite order
+func AssignReportPrefixes(suites TestSuites) {
+	taken := map[string]bool{}
+	for idx := range suites {
+		if suites[idx].State.Is(TestSuiteStateSkippedByFilter) {
+			continue
+		}
+		name := suites[idx].NamespacedName()
+		for n := 2; taken[name]; n++ {
+			name = fmt.Sprintf("%s_%d", suites[idx].NamespacedName(), n)
+		}
+		taken[name] = true
+		suites[idx].ReportPrefix = name
+	}
 }
 
 type TestSuites []TestSuite
@@ -163,8 +198,7 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 		suites = suitesInDir(".", cliConfig.Recurse)
 	}
 
-	if cliConfig.SkipPackage != "" {
-		skipFilters := strings.Split(cliConfig.SkipPackage, ",")
+	if skipFilters := SplitSkipPackage(cliConfig.SkipPackage); len(skipFilters) > 0 {
 		for idx := range suites {
 			for _, skipFilter := range skipFilters {
 				if strings.Contains(suites[idx].Path, skipFilter) {
@@ -176,6 +210,34 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 	}
 
 	return suites
+}
+
+// VerifyPackagePathsExist aborts when a package argument does not exist; FindSuites would skip it without a word.
+// It is not part of FindSuites because watch calls that every second, and a package may come and go while it watches.
+func VerifyPackagePathsExist(args []string) {
+	for _, arg := range args {
+		if _, err := os.Stat(strings.TrimSuffix(arg, "/...")); err != nil {
+			// -p takes no value, so `-p 2` leaves 2 as a package argument
+			if bareNumber.MatchString(arg) {
+				command.AbortWith("Could not find package %q: %s\n-p takes no value; to set the number of parallel processes use --procs=%s", arg, err, arg)
+			}
+			command.AbortWith("Could not find package %q: %s", arg, err)
+		}
+	}
+}
+
+var bareNumber = regexp.MustCompile(`^[0-9]+$`)
+
+// SplitSkipPackage splits a --skip-package value on commas, trimming each entry and dropping empty ones:
+// an empty filter would match every package.
+func SplitSkipPackage(value string) []string {
+	var filters []string
+	for _, entry := range strings.Split(value, ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			filters = append(filters, entry)
+		}
+	}
+	return filters
 }
 
 func precompiledTestSuite(path string) (TestSuite, error) {
@@ -192,7 +254,7 @@ func precompiledTestSuite(path string) (TestSuite, error) {
 		return TestSuite{}, errors.New("this is not a .test binary")
 	}
 
-	if filepath.Ext(path) == ".test" && info.Mode()&0111 == 0 {
+	if filepath.Ext(path) == ".test" && runtime.GOOS != "windows" && info.Mode()&0111 == 0 {
 		return TestSuite{}, errors.New("this is not executable")
 	}
 
@@ -225,7 +287,7 @@ func suitesInDir(dir string, recurse bool) TestSuites {
 	files, _ := os.ReadDir(dir)
 	re := regexp.MustCompile(`^[^._].*_test\.go$`)
 	for _, file := range files {
-		if !file.IsDir() && re.Match([]byte(file.Name())) {
+		if !file.IsDir() && re.MatchString(file.Name()) {
 			suite := TestSuite{
 				Path:        relPath(dir),
 				PackageName: packageNameForSuite(dir),
@@ -240,7 +302,7 @@ func suitesInDir(dir string, recurse bool) TestSuites {
 	if recurse {
 		re = regexp.MustCompile(`^[._]`)
 		for _, file := range files {
-			if file.IsDir() && !re.Match([]byte(file.Name())) {
+			if file.IsDir() && !re.MatchString(file.Name()) {
 				suites = append(suites, suitesInDir(dir+"/"+file.Name(), recurse)...)
 			}
 		}
@@ -271,7 +333,7 @@ func filesHaveGinkgoSuite(dir string, files []os.DirEntry) bool {
 	reGinkgo := regexp.MustCompile(`package ginkgo|\/ginkgo"|\/ginkgo\/v2"|\/ginkgo\/v2/dsl/`)
 
 	for _, file := range files {
-		if !file.IsDir() && reTestFile.Match([]byte(file.Name())) {
+		if !file.IsDir() && reTestFile.MatchString(file.Name()) {
 			contents, _ := os.ReadFile(dir + "/" + file.Name())
 			if reGinkgo.Match(contents) {
 				return true
