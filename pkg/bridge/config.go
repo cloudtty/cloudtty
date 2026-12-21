@@ -29,12 +29,13 @@ type Config struct {
 	// after the browser disconnects, waiting for a reconnect. 0 means 60s.
 	GracePeriod time.Duration
 
-	// HeartbeatInterval is how often the bridge pings a connected browser to
-	// detect half-open connections. 0 means 25s.
+	// HeartbeatInterval is how often the bridge writes an empty OUTPUT frame
+	// to probe a connected browser for half-open disconnects. 0 means 25s.
 	HeartbeatInterval time.Duration
 
-	// PongTimeout is how long to wait for a pong before declaring the client
-	// dead and allowing a takeover. 0 means 60s.
+	// PongTimeout is retained for config compatibility. It is no longer used
+	// as a read deadline (that dropped idle sessions); liveness is now driven
+	// by HeartbeatInterval write probes. 0 means 60s.
 	PongTimeout time.Duration
 }
 
