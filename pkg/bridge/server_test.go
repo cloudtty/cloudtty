@@ -134,6 +134,58 @@ func TestEndToEndHandshakeAndEcho(t *testing.T) {
 	}
 }
 
+// TestIdleSessionSurvivesPongTimeout guards against the read-deadline bug:
+// an idle browser (no frames sent) must stay connected well past PongTimeout.
+// Liveness is write-driven via HeartbeatInterval instead.
+func TestIdleSessionSurvivesPongTimeout(t *testing.T) {
+	cfg := testConfig()
+	cfg.HeartbeatInterval = 200 * time.Millisecond
+	cfg.PongTimeout = 100 * time.Millisecond // would have killed the old server
+
+	registry := NewRegistry(cfg)
+	registry.Register("test", newFakeBackend(testCaps()))
+	resolver := func(r *http.Request) (ResolvedTarget, error) {
+		return ResolvedTarget{
+			SessionKey: "cs-idle",
+			Ref:        backends.SandboxRef{Backend: "test", Namespace: "ns", Name: "sandbox"},
+			Opts:       backends.OpenOptions{Rows: 40, Cols: 120, Shell: "/bin/sh"},
+		}, nil
+	}
+	srv := httptest.NewServer(NewServer(registry, resolver, cfg).Handler())
+	defer srv.Close()
+
+	ws := dialWS(t, srv)
+	defer ws.Close()
+
+	// Drain the initial prefs frame.
+	recvFrame(t, ws, 2*time.Second)
+
+	// Stay silent for 3x the old PongTimeout. A heartbeat (empty OUTPUT frame)
+	// should arrive; more importantly the socket must NOT be dropped.
+	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var gotHeartbeat bool
+	deadline := time.Now().Add(900 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		var payload []byte
+		if err := websocket.Message.Receive(ws, &payload); err != nil {
+			t.Fatalf("idle connection dropped before echo: %v", err)
+		}
+		if len(payload) == 1 && payload[0] == CmdOutput {
+			gotHeartbeat = true
+		}
+	}
+	if !gotHeartbeat {
+		t.Fatal("no heartbeat frame observed during idle period")
+	}
+
+	// Still alive: send input and expect an echo.
+	_ = websocket.Message.Send(ws, []byte("0stillalive"))
+	echo := recvUntilOutput(t, ws, 2*time.Second)
+	if string(echo) != "echo:stillalive" {
+		t.Fatalf("echo = %q, want echo:stillalive", echo)
+	}
+}
+
 func TestEndToEndResizeCapabilityGate(t *testing.T) {
 	// Backend without Resize: server still reports false; bridge rejects resize.
 	caps := testCaps()

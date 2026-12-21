@@ -108,14 +108,41 @@ func (s *Server) serveConn(ws *websocket.Conn) {
 	}
 	defer sess.detach(conn)
 
-	// Read loop: decode browser frames and route to the session. A read
-	// deadline provides liveness detection with x/net/websocket (no control
-	// ping API); refreshing it on each frame keeps active sessions alive.
+	// Liveness: x/net/websocket has no control-frame ping API, so we send an
+	// empty OUTPUT frame on an interval. A write failure means the peer is
+	// gone (half-open connection) and we close the socket to unwedge the read
+	// loop below. We deliberately do NOT use SetReadDeadline here: the ttyd
+	// frontend sends no frames while the user is idle, so any finite read
+	// deadline would drop perfectly healthy idle sessions (see PongTimeout
+	// history). Normal disconnects still surface as a Receive error.
+	heartbeatStop := make(chan struct{})
+	defer close(heartbeatStop)
+	if s.cfg.HeartbeatInterval > 0 {
+		go func() {
+			ticker := time.NewTicker(s.cfg.HeartbeatInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					// Empty OUTPUT frame: the frontend consumes zero bytes,
+					// so nothing renders, but the write probes the socket.
+					if err := conn.WriteFrame(EncodeOutput(nil)); err != nil {
+						_ = conn.Close()
+						return
+					}
+				case <-heartbeatStop:
+					return
+				}
+			}
+		}()
+	}
+
+	// Read loop: decode browser frames and route to the session. No read
+	// deadline — idle terminals stay connected; liveness is write-driven.
 	for {
-		_ = ws.SetReadDeadline(time.Now().Add(s.cfg.PongTimeout))
 		var payload []byte
 		if err := websocket.Message.Receive(ws, &payload); err != nil {
-			return // disconnect / timeout -> detach via defer
+			return // disconnect -> detach via defer
 		}
 		frame, err := DecodeInbound(payload, false)
 		if err != nil {
