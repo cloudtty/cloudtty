@@ -52,8 +52,10 @@ func (b *Backend) Ready(ctx context.Context, ref backends.SandboxRef) error {
 // Capabilities reports a real PTY with live resize and TERM/KILL signals.
 // Attach / Replay / Teardown stay false: the bridge handles browser reconnect
 // in memory, there is no output replay store, and this adapter creates no
-// helper resources inside the sandbox. INT is intentionally absent (the
-// template PTY has no ISIG and envd has no SIGINT RPC).
+// helper resources inside the sandbox. INT is absent from the out-of-band
+// signal list because envd's SendSignal only accepts TERM/KILL; Ctrl-C still
+// works through the PTY ^C character when the shell reinstalls its SIGINT
+// handler (use an interactive shell such as /bin/bash).
 func (b *Backend) Capabilities(context.Context, backends.SandboxRef) (backends.CapabilitySet, error) {
 	return backends.CapabilitySet{
 		PTY:     true,
