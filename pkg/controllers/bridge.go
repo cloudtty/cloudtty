@@ -48,7 +48,6 @@ const (
 	// Env keys consumed by the bridge process entrypoint.
 	bridgeEnvBackendType = "CLOUDSHELL_BACKEND_TYPE"
 	bridgeEnvBackendCfg  = "CLOUDSHELL_BACKEND_CONFIG"
-	bridgeEnvSessionSpec = "CLOUDSHELL_SESSION_SPEC"
 	bridgeEnvNamespace   = "CLOUDSHELL_NAMESPACE"
 	bridgeEnvName        = "CLOUDSHELL_NAME"
 	bridgeEnvSessionKey  = "CLOUDSHELL_SESSION_KEY"
@@ -63,7 +62,7 @@ const (
 // controller process env into each bridge Pod. Unset keys are skipped so the
 // bridge falls back to its built-in defaults. Per-CR values always win: the
 // bridge applies these as adapter defaults, which CLOUDSHELL_BACKEND_CONFIG
-// and CLOUDSHELL_SESSION_SPEC override.
+// overrides.
 //
 // Only stateless defaults belong here. Per-sandbox identity (endpoint,
 // sandboxID, envd port) must NOT be listed — injecting one globally would
@@ -139,11 +138,6 @@ func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev
 	if err != nil {
 		return nil, fmt.Errorf("marshal backend config: %w", err)
 	}
-	sessionJSON, err := json.Marshal(cs.Spec.Session)
-	if err != nil {
-		return nil, fmt.Errorf("marshal session spec: %w", err)
-	}
-
 	image := c.bridgeImage
 	if image == "" {
 		image = defaultBridgeImage
@@ -178,7 +172,6 @@ func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev
 					Env: append([]corev1.EnvVar{
 						{Name: bridgeEnvBackendType, Value: cs.Spec.Backend.Type},
 						{Name: bridgeEnvBackendCfg, Value: string(cfgJSON)},
-						{Name: bridgeEnvSessionSpec, Value: string(sessionJSON)},
 						{Name: bridgeEnvNamespace, Value: cs.Namespace},
 						{Name: bridgeEnvName, Value: cs.Name},
 						{Name: bridgeEnvSessionKey, Value: fmt.Sprintf("%s/%s", cs.Namespace, cs.Name)},

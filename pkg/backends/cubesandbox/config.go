@@ -30,7 +30,8 @@ import (
 )
 
 const (
-	// DefaultShell is started when OpenOptions does not name one.
+	// DefaultShell is the adapter fallback when neither backend.config.shell
+	// nor the deployment-level CUBESANDBOX_SHELL is set.
 	DefaultShell = "/bin/sh"
 	// DefaultRows / DefaultCols match the geometry the PoC used.
 	DefaultRows uint16 = 40

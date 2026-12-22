@@ -133,11 +133,6 @@ type CloudShellSpec struct {
 	// the backend registry, not by the CRD schema.
 	// +optional
 	Backend *BackendRef `json:"backend,omitempty"`
-
-	// Session holds platform-neutral terminal session options. Only used when
-	// Backend is set.
-	// +optional
-	Session *SessionSpec `json:"session,omitempty"`
 }
 
 // BackendRef identifies a sandbox backend instance. Config keys are
@@ -154,28 +149,6 @@ type BackendRef struct {
 	// {atespace, actor, port}). Credentials are referenced by name only.
 	// +optional
 	Config map[string]string `json:"config,omitempty"`
-}
-
-// SessionSpec holds platform-neutral terminal session options for the backend
-// path. Fields map to each backend's native open-session parameters.
-type SessionSpec struct {
-	// Shell to start (e.g. /bin/sh, /bin/bash).
-	// +optional
-	Shell string `json:"shell,omitempty"`
-
-	// Cwd is the working directory.
-	// +optional
-	Cwd string `json:"cwd,omitempty"`
-
-	// Env is the environment for the session.
-	// +optional
-	Env map[string]string `json:"env,omitempty"`
-
-	// Rows and Cols are the initial terminal size.
-	// +optional
-	Rows uint16 `json:"rows,omitempty"`
-	// +optional
-	Cols uint16 `json:"cols,omitempty"`
 }
 
 type ResourceSetting struct {
@@ -269,36 +242,6 @@ type LocalSecretReference struct {
 	Name string `json:"name,omitempty"`
 }
 
-// SessionCapabilities is a status cache of a sandbox instance's reported
-// capabilities. It mirrors backends.CapabilitySet on purpose: the API package
-// must not import the implementation package. The authoritative values come
-// from the backend's Capabilities() at WS handshake time; these are for
-// kubectl/display only and may be stale.
-type SessionCapabilities struct {
-	PTY      bool `json:"pty,omitempty"`
-	Resize   bool `json:"resize,omitempty"`
-	Attach   bool `json:"attach,omitempty"`
-	Replay   bool `json:"replay,omitempty"`
-	Teardown bool `json:"teardown,omitempty"`
-	// Signals holds the numeric signal values (SIGINT=2, etc.).
-	// +optional
-	Signals []int32 `json:"signals,omitempty"`
-}
-
-// SessionStatus is the observed live session state for the backend path.
-// Unset on the legacy path.
-type SessionStatus struct {
-	// ID is the backend session identifier, used for attach/reconnect.
-	ID string `json:"id"`
-
-	// State is running | suspended | exited.
-	State string `json:"state"`
-
-	// Capabilities is a cache for display only, not the source of truth.
-	// +optional
-	Capabilities *SessionCapabilities `json:"capabilities,omitempty"`
-}
-
 // CloudShellStatus defines the observed state of CloudShell
 type CloudShellStatus struct {
 	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
@@ -316,11 +259,6 @@ type CloudShellStatus struct {
 	// Conditions reports the observed state of externally managed resources.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// Session is the live session state for the backend path. Unset on the
-	// legacy Kubernetes Pod path.
-	// +optional
-	Session *SessionStatus `json:"session,omitempty"`
 }
 
 // +genclient
