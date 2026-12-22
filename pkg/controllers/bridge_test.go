@@ -42,12 +42,6 @@ func backendCloudShell() *cloudshellv1alpha1.CloudShell {
 				Type:   "substrate",
 				Config: map[string]string{"atespace": "ate-env", "actor": "tty-demo", "port": "7681"},
 			},
-			Session: &cloudshellv1alpha1.SessionSpec{
-				Shell: "/bin/bash",
-				Cwd:   "/root",
-				Rows:  40,
-				Cols:  120,
-			},
 		},
 	}
 }
@@ -159,14 +153,6 @@ func TestDesiredBridgePod(t *testing.T) {
 	}
 	if cfg["actor"] != "tty-demo" || cfg["port"] != "7681" {
 		t.Fatalf("backend config = %#v", cfg)
-	}
-
-	var sess cloudshellv1alpha1.SessionSpec
-	if err := json.Unmarshal([]byte(env[bridgeEnvSessionSpec]), &sess); err != nil {
-		t.Fatalf("session spec env is not JSON: %v (%q)", err, env[bridgeEnvSessionSpec])
-	}
-	if sess.Shell != "/bin/bash" || sess.Rows != 40 || sess.Cols != 120 {
-		t.Fatalf("session spec = %#v", sess)
 	}
 }
 

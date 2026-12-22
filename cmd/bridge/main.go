@@ -29,7 +29,6 @@ import (
 
 	"k8s.io/klog/v2"
 
-	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
 	"github.com/cloudtty/cloudtty/pkg/backends"
 	"github.com/cloudtty/cloudtty/pkg/backends/cubesandbox"
 	"github.com/cloudtty/cloudtty/pkg/backends/echo"
@@ -39,7 +38,6 @@ import (
 const (
 	envBackendType = "CLOUDSHELL_BACKEND_TYPE"
 	envBackendCfg  = "CLOUDSHELL_BACKEND_CONFIG"
-	envSessionSpec = "CLOUDSHELL_SESSION_SPEC"
 	envNamespace   = "CLOUDSHELL_NAMESPACE"
 	envName        = "CLOUDSHELL_NAME"
 	envSessionKey  = "CLOUDSHELL_SESSION_KEY"
@@ -138,7 +136,10 @@ func envResolver() bridge.Resolver {
 		Name:      name,
 		Config:    parseStringMap(os.Getenv(envBackendCfg)),
 	}
-	opts := parseOpenOptions(os.Getenv(envSessionSpec))
+	// Session geometry is decided by the browser (it sends a resize on
+	// connect). The shell comes from backend.config.shell or the deployment
+	// default, never from a CR session field.
+	opts := backends.OpenOptions{}
 
 	return func(_ *http.Request) (bridge.ResolvedTarget, error) {
 		if ref.Backend == "" {
@@ -162,24 +163,6 @@ func parseStringMap(raw string) map[string]string {
 		return nil
 	}
 	return m
-}
-
-func parseOpenOptions(raw string) backends.OpenOptions {
-	opts := backends.OpenOptions{}
-	if raw == "" {
-		return opts
-	}
-	var spec cloudshellv1alpha1.SessionSpec
-	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
-		klog.ErrorS(err, "failed to parse session spec from env", "raw", raw)
-		return opts
-	}
-	opts.Shell = spec.Shell
-	opts.Cwd = spec.Cwd
-	opts.Env = spec.Env
-	opts.Rows = spec.Rows
-	opts.Cols = spec.Cols
-	return opts
 }
 
 // cubesandboxConfig builds the adapter config from deployment env. Endpoint

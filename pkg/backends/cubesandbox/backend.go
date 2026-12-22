@@ -73,9 +73,6 @@ func (b *Backend) Open(ctx context.Context, ref backends.SandboxRef, opts backen
 	host := b.cfg.hostFor(ref)
 
 	shell, args := b.cfg.shellFor(ref), b.cfg.Args
-	if opts.Shell != "" {
-		shell = opts.Shell
-	}
 	if len(opts.Args) > 0 {
 		args = opts.Args
 	}
