@@ -48,6 +48,26 @@ func TestRingBufferDropsOldestAndMarksTruncated(t *testing.T) {
 	}
 }
 
+func TestRingBufferSnapshotDoesNotClear(t *testing.T) {
+	r := newRingBuffer(8)
+	r.Write([]byte("hello"))
+	snap := r.Snapshot()
+	if string(snap) != "hello" {
+		t.Fatalf("Snapshot = %q, want hello", snap)
+	}
+	// Snapshot must not consume: a following Snapshot returns the same bytes.
+	if string(r.Snapshot()) != "hello" {
+		t.Fatal("second Snapshot lost data")
+	}
+	if r.Len() != 5 {
+		t.Fatalf("Len after Snapshot = %d, want 5", r.Len())
+	}
+	data, _ := r.Drain()
+	if string(data) != "hello" {
+		t.Fatalf("Drain after Snapshot = %q, want hello", data)
+	}
+}
+
 func TestRingBufferWrapAround(t *testing.T) {
 	r := newRingBuffer(4)
 	r.Write([]byte("ab"))
