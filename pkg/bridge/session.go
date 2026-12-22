@@ -23,6 +23,14 @@ import (
 	"github.com/cloudtty/cloudtty/pkg/backends"
 )
 
+// recentOutputLimit bounds the rolling snapshot of the most recent output.
+// Unlike the offline buffer (which is only filled while no browser is
+// attached), this snapshot is written on every chunk so a takeover attach can
+// repaint the last screen — including the shell prompt — to the new browser.
+// 32 KiB comfortably covers a terminal screen plus scrollback without
+// replaying an unbounded history.
+const recentOutputLimit = 32 << 10
+
 // browserConn is the narrow view a session has of a browser WebSocket. The
 // WS server adapts x/net/websocket to this interface; tests inject a fake.
 type browserConn interface {
@@ -46,6 +54,7 @@ type bridgeSession struct {
 	term    backends.TerminalSession
 	cfg     Config
 	buf     *ringBuffer
+	recent  *ringBuffer // rolling snapshot of the most recent output, always written
 
 	client    browserConn // nil when no browser attached
 	grace     *time.Timer
@@ -58,12 +67,13 @@ type bridgeSession struct {
 
 func newBridgeSession(id string, term backends.TerminalSession, caps backends.CapabilitySet, cfg Config) *bridgeSession {
 	return &bridgeSession{
-		id:   id,
-		term: term,
-		caps: caps,
-		cfg:  cfg,
-		buf:  newRingBuffer(cfg.BufferLimit),
-		done: make(chan struct{}),
+		id:     id,
+		term:   term,
+		caps:   caps,
+		cfg:    cfg,
+		buf:    newRingBuffer(cfg.BufferLimit),
+		recent: newRingBuffer(recentOutputLimit),
+		done:   make(chan struct{}),
 	}
 }
 
@@ -91,6 +101,11 @@ func (s *bridgeSession) pump(out <-chan backends.OutputChunk) {
 		s.mu.Lock()
 		client := s.client
 		s.mu.Unlock()
+
+		// Always keep a rolling snapshot of recent output. This is what makes
+		// a takeover attach able to repaint the last screen (prompt included)
+		// even though the offline buffer was drained by the previous client.
+		s.recent.Write(chunk.Data)
 
 		frame := EncodeOutput(chunk.Data)
 		if client != nil {
@@ -155,6 +170,12 @@ func (s *bridgeSession) attach(client browserConn) error {
 		if len(data) > 0 {
 			_ = client.WriteFrame(EncodeOutput(data))
 		}
+	} else if recent := s.recent.Snapshot(); len(recent) > 0 {
+		// Takeover (or first attach) with an empty offline buffer: replay the
+		// rolling snapshot so the new browser is not left with a blank screen.
+		// envd's Connect does not replay history, so without this the freshly
+		// attached client sees only capabilities and no prompt until it types.
+		_ = client.WriteFrame(EncodeOutput(recent))
 	}
 	return nil
 }

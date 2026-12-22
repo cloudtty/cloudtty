@@ -258,6 +258,58 @@ func TestSessionBufferAcrossDisconnect(t *testing.T) {
 	}
 }
 
+func TestSessionTakeoverReplaysRecentOutput(t *testing.T) {
+	// A takeover (new browser displaces an old one) finds the offline buffer
+	// empty, because online output was written straight to the old client.
+	// The rolling recent snapshot must still replay the last screen so the new
+	// browser is not left staring at a blank terminal.
+	cfg := testConfig()
+	fb := newFakeBackend(testCaps())
+	term, _ := fb.Open(context.Background(), backends.SandboxRef{}, backends.OpenOptions{})
+	fake := term.(*fakeSession)
+
+	s := newBridgeSession("k", fake, testCaps(), cfg)
+	s.start()
+	defer s.endWith(backends.EndEvent{Kind: backends.EndEventExited})
+
+	c1 := &fakeConn{frames: make(chan []byte, 64)}
+	if err := s.attach(c1); err != nil {
+		t.Fatalf("attach c1: %v", err)
+	}
+
+	// Output while c1 is online goes straight to it and into recent, never
+	// into the offline buffer. First output stands in for the shell prompt.
+	fake.emit([]byte("PROMPT# "))
+	frame := <-c1.frames
+	if string(frame) != "0PROMPT# " {
+		t.Fatalf("c1 frame = %q, want 0PROMPT# ", frame)
+	}
+	if s.buf.Len() != 0 {
+		t.Fatalf("offline buffer used while online, len=%d", s.buf.Len())
+	}
+
+	// c2 takes over. Offline buffer is empty, so replay must come from recent.
+	c2 := &fakeConn{frames: make(chan []byte, 64)}
+	if err := s.attach(c2); err != nil {
+		t.Fatalf("attach c2: %v", err)
+	}
+	replayed := <-c2.frames
+	if string(replayed) != "0PROMPT# " {
+		t.Fatalf("takeover replay = %q, want 0PROMPT# ", replayed)
+	}
+
+	// c1 was displaced; c2 is the active client.
+	if !c1.closeOnce {
+		t.Fatal("old client not closed on takeover")
+	}
+	s.mu.Lock()
+	active := s.client
+	s.mu.Unlock()
+	if active != c2 {
+		t.Fatal("active client is not c2 after takeover")
+	}
+}
+
 func TestSessionEndEventExited(t *testing.T) {
 	cfg := testConfig()
 	fb := newFakeBackend(testCaps())

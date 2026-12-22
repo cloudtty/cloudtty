@@ -91,6 +91,23 @@ func (r *ringBuffer) Drain() (data []byte, truncated bool) {
 	return out, truncated
 }
 
+// Snapshot returns a copy of all buffered bytes in order WITHOUT clearing
+// the buffer or the truncated flag. It is used to replay recent output on a
+// takeover attach, where the offline buffer is empty but the newly attached
+// browser still needs to see the prompt and the last screen of output.
+func (r *ringBuffer) Snapshot() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.size == 0 {
+		return nil
+	}
+	out := make([]byte, r.size)
+	for i := 0; i < r.size; i++ {
+		out[i] = r.buf[(r.head+i)%r.limit]
+	}
+	return out
+}
+
 // Truncated reports whether bytes were dropped since the last Drain.
 func (r *ringBuffer) Truncated() bool {
 	r.mu.Lock()
