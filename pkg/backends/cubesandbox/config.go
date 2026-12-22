@@ -42,6 +42,7 @@ const (
 	RefKeyToken     = "token"     // optional bearer token
 	RefKeySandboxID = "sandboxID" // CubeSandbox sandbox id; enables cube-proxy Host routing
 	RefKeyEnvDPort  = "envdPort"  // guest port in the proxy Host (default 49983)
+	RefKeyShell     = "shell"     // shell/command to start in the PTY (e.g. /bin/bash)
 
 	// DefaultEnvDPort is the guest-side envd port used in cube-proxy's
 	// "<port>-<sandboxID>.cube-proxy" Host header.
@@ -102,6 +103,13 @@ func (c Config) endpointFor(ref backends.SandboxRef) string {
 
 func (c Config) tokenFor(ref backends.SandboxRef) string {
 	return firstNonEmpty(ref.Config[RefKeyToken], c.Token)
+}
+
+// shellFor resolves the shell to start in the PTY: per-sandbox config wins,
+// then the deployment default (CUBESANDBOX_SHELL via Config.Shell), then the
+// adapter fallback /bin/sh applied by withDefaults.
+func (c Config) shellFor(ref backends.SandboxRef) string {
+	return firstNonEmpty(ref.Config[RefKeyShell], c.Shell)
 }
 
 // sandboxIDFor resolves the sandbox id used for cube-proxy Host routing.
