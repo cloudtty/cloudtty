@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"k8s.io/klog/v2"
@@ -42,7 +43,7 @@ const (
 	envNamespace   = "CLOUDSHELL_NAMESPACE"
 	envName        = "CLOUDSHELL_NAME"
 	envSessionKey  = "CLOUDSHELL_SESSION_KEY"
-	envListenAddr = "BRIDGE_LISTEN_ADDR"
+	envListenAddr  = "BRIDGE_LISTEN_ADDR"
 
 	// CubeSandbox deployment knobs. Endpoint/token are defaults: per-sandbox
 	// values in CLOUDSHELL_BACKEND_CONFIG override them via SandboxRef.Config,
@@ -52,6 +53,14 @@ const (
 	envCubeShell     = "CUBESANDBOX_SHELL"
 	envCubeSandboxID = "CUBESANDBOX_SANDBOX_ID" // enables cube-proxy Host routing
 	envCubeEnvDPort  = "CUBESANDBOX_ENVD_PORT"  // guest port in the proxy Host
+
+	// Bridge timing knobs. All optional: unset/invalid falls back to the
+	// built-in defaults in bridge.Config.withDefaults. The controller copies
+	// these from its own env into the bridge Pod (see pkg/controllers/bridge.go).
+	envBridgeBufferLimit       = "BRIDGE_BUFFER_LIMIT"
+	envBridgeGracePeriod       = "BRIDGE_GRACE_PERIOD"
+	envBridgeHeartbeatInterval = "BRIDGE_HEARTBEAT_INTERVAL"
+	envBridgePongTimeout       = "BRIDGE_PONG_TIMEOUT"
 )
 
 func main() {
@@ -66,7 +75,8 @@ func main() {
 		klog.Fatalf("missing %s", envBackendType)
 	}
 
-	reg := bridge.NewRegistry(bridge.Config{})
+	bridgeCfg := bridgeConfig()
+	reg := bridge.NewRegistry(bridgeCfg)
 
 	// Backend registry. Adapters are compiled into the bridge process.
 	//   echo        : in-process echo backend for protocol verification (Sub-2b).
@@ -89,7 +99,7 @@ func main() {
 	mux := http.NewServeMux()
 	// The frontend connects to <route-path>/ws; Ingress/VirtualService rewrite
 	// strips the route prefix, so the bridge sees exactly /ws.
-	mux.Handle("/ws", bridge.NewServer(reg, resolver, bridge.Config{}).Handler())
+	mux.Handle("/ws", bridge.NewServer(reg, resolver, bridgeCfg).Handler())
 	mux.Handle("/token", bridge.TokenHandler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -183,4 +193,43 @@ func cubesandboxConfig() cubesandbox.Config {
 		SandboxID: os.Getenv(envCubeSandboxID),
 		EnvDPort:  os.Getenv(envCubeEnvDPort),
 	}
+}
+
+// bridgeConfig builds the bridge timing config from deployment env. Each knob
+// is optional: an unset or malformed value logs a warning and is left at zero,
+// so bridge.Config.withDefaults applies the built-in default. Durations use
+// Go's time.ParseDuration syntax (e.g. "45s", "2m").
+func bridgeConfig() bridge.Config {
+	cfg := bridge.Config{}
+
+	if raw := os.Getenv(envBridgeBufferLimit); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			klog.ErrorS(err, "invalid buffer limit, using default", "env", envBridgeBufferLimit, "value", raw)
+		} else {
+			cfg.BufferLimit = n
+		}
+	}
+
+	durFields := []struct {
+		env string
+		dst *time.Duration
+	}{
+		{envBridgeGracePeriod, &cfg.GracePeriod},
+		{envBridgeHeartbeatInterval, &cfg.HeartbeatInterval},
+		{envBridgePongTimeout, &cfg.PongTimeout},
+	}
+	for _, f := range durFields {
+		raw := os.Getenv(f.env)
+		if raw == "" {
+			continue
+		}
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			klog.ErrorS(err, "invalid duration, using default", "env", f.env, "value", raw)
+			continue
+		}
+		*f.dst = d
+	}
+	return cfg
 }

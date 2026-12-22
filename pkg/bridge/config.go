@@ -19,7 +19,8 @@ package bridge
 import "time"
 
 // Config holds the timing and size parameters of the bridge. All are
-// configurable; these defaults are used until Sub-2 wiring exposes flags.
+// configurable via BRIDGE_* env on the bridge process (copied from the
+// controller env); zero values fall back to the defaults below.
 type Config struct {
 	// BufferLimit is the max bytes of backend output buffered while the
 	// browser is offline. 0 means 1 MiB.

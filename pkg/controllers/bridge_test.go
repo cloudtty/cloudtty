@@ -173,6 +173,38 @@ func TestDesiredBridgePodExplicitImage(t *testing.T) {
 	}
 }
 
+func TestDesiredBridgePodTimingEnvPassthrough(t *testing.T) {
+	t.Setenv("BRIDGE_BUFFER_LIMIT", "4096")
+	t.Setenv("BRIDGE_HEARTBEAT_INTERVAL", "15s")
+	// GRACE_PERIOD left unset: it must not appear in the pod env.
+
+	cs := backendCloudShell()
+	c := &Controller{Scheme: gclient.NewSchema()}
+	pod, err := c.desiredBridgePod(cs)
+	if err != nil {
+		t.Fatalf("desiredBridgePod: %v", err)
+	}
+
+	env := map[string]string{}
+	for _, e := range pod.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["BRIDGE_BUFFER_LIMIT"] != "4096" {
+		t.Errorf("BRIDGE_BUFFER_LIMIT = %q, want 4096", env["BRIDGE_BUFFER_LIMIT"])
+	}
+	if env["BRIDGE_HEARTBEAT_INTERVAL"] != "15s" {
+		t.Errorf("BRIDGE_HEARTBEAT_INTERVAL = %q, want 15s", env["BRIDGE_HEARTBEAT_INTERVAL"])
+	}
+	if _, ok := env["BRIDGE_GRACE_PERIOD"]; ok {
+		t.Errorf("unset BRIDGE_GRACE_PERIOD should not be injected, got %q", env["BRIDGE_GRACE_PERIOD"])
+	}
+
+	// The base env keys must still be present.
+	if env[bridgeEnvBackendType] != "substrate" {
+		t.Errorf("base backend env lost: %q", env[bridgeEnvBackendType])
+	}
+}
+
 func TestBridgePodByteStable(t *testing.T) {
 	cs := backendCloudShell()
 	c := &Controller{Scheme: gclient.NewSchema()}
