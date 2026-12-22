@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -56,6 +57,30 @@ const (
 	// (unknown type, invalid config). It is display-only.
 	bridgeConditionType = "BackendReady"
 )
+
+// bridgeTimingEnvKeys are optional bridge timing knobs copied from the
+// controller process env into each bridge Pod. Unset keys are skipped so the
+// bridge falls back to its built-in defaults. Kept as a list so the controller
+// needs no new flags or CRD fields to tune bridge behavior.
+var bridgeTimingEnvKeys = []string{
+	"BRIDGE_BUFFER_LIMIT",
+	"BRIDGE_GRACE_PERIOD",
+	"BRIDGE_HEARTBEAT_INTERVAL",
+	"BRIDGE_PONG_TIMEOUT",
+}
+
+// bridgeTimingEnv returns the timing env vars set on the controller process,
+// for injection into a bridge Pod. Values are passed through verbatim; the
+// bridge validates them and applies defaults for anything malformed.
+func bridgeTimingEnv() []corev1.EnvVar {
+	var out []corev1.EnvVar
+	for _, key := range bridgeTimingEnvKeys {
+		if v, ok := os.LookupEnv(key); ok {
+			out = append(out, corev1.EnvVar{Name: key, Value: v})
+		}
+	}
+	return out
+}
 
 // WithBridgeConfig configures the bridge path. Callers may pass an empty
 // image (falls back to defaultBridgeImage) and a nil backendTypes (falls back
@@ -139,14 +164,14 @@ func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev
 					Ports: []corev1.ContainerPort{
 						{Name: "tty-ui", ContainerPort: constants.DefaultServicePort, Protocol: corev1.ProtocolTCP},
 					},
-					Env: []corev1.EnvVar{
+					Env: append([]corev1.EnvVar{
 						{Name: bridgeEnvBackendType, Value: cs.Spec.Backend.Type},
 						{Name: bridgeEnvBackendCfg, Value: string(cfgJSON)},
 						{Name: bridgeEnvSessionSpec, Value: string(sessionJSON)},
 						{Name: bridgeEnvNamespace, Value: cs.Namespace},
 						{Name: bridgeEnvName, Value: cs.Name},
 						{Name: bridgeEnvSessionKey, Value: fmt.Sprintf("%s/%s", cs.Namespace, cs.Name)},
-					},
+					}, bridgeTimingEnv()...),
 					Resources: corev1.ResourceRequirements{},
 				},
 			},
