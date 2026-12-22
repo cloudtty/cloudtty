@@ -182,9 +182,10 @@ func TestDesiredBridgePodExplicitImage(t *testing.T) {
 	}
 }
 
-func TestDesiredBridgePodTimingEnvPassthrough(t *testing.T) {
+func TestDesiredBridgePodDefaultEnvPassthrough(t *testing.T) {
 	t.Setenv("BRIDGE_BUFFER_LIMIT", "4096")
 	t.Setenv("BRIDGE_HEARTBEAT_INTERVAL", "15s")
+	t.Setenv("CUBESANDBOX_SHELL", "/bin/bash")
 	// GRACE_PERIOD left unset: it must not appear in the pod env.
 
 	cs := backendCloudShell()
@@ -204,6 +205,9 @@ func TestDesiredBridgePodTimingEnvPassthrough(t *testing.T) {
 	if env["BRIDGE_HEARTBEAT_INTERVAL"] != "15s" {
 		t.Errorf("BRIDGE_HEARTBEAT_INTERVAL = %q, want 15s", env["BRIDGE_HEARTBEAT_INTERVAL"])
 	}
+	if env["CUBESANDBOX_SHELL"] != "/bin/bash" {
+		t.Errorf("CUBESANDBOX_SHELL = %q, want /bin/bash", env["CUBESANDBOX_SHELL"])
+	}
 	if _, ok := env["BRIDGE_GRACE_PERIOD"]; ok {
 		t.Errorf("unset BRIDGE_GRACE_PERIOD should not be injected, got %q", env["BRIDGE_GRACE_PERIOD"])
 	}
@@ -211,6 +215,28 @@ func TestDesiredBridgePodTimingEnvPassthrough(t *testing.T) {
 	// The base env keys must still be present.
 	if env[bridgeEnvBackendType] != "substrate" {
 		t.Errorf("base backend env lost: %q", env[bridgeEnvBackendType])
+	}
+}
+
+func TestDesiredBridgePodNeverInjectsPerSandboxIdentity(t *testing.T) {
+	// Per-sandbox identity must never be taken from the controller process env,
+	// otherwise every CloudShell would point at the same sandbox. These values
+	// come only from the CR's backend config.
+	t.Setenv("CUBESANDBOX_ENDPOINT", "http://wrong:9999")
+	t.Setenv("CUBESANDBOX_SANDBOX_ID", "wrong-sandbox-id")
+	t.Setenv("CUBESANDBOX_ENVD_PORT", "9999")
+
+	cs := backendCloudShell()
+	c := &Controller{Scheme: gclient.NewSchema()}
+	pod, err := c.desiredBridgePod(cs)
+	if err != nil {
+		t.Fatalf("desiredBridgePod: %v", err)
+	}
+	for _, e := range pod.Spec.Containers[0].Env {
+		switch e.Name {
+		case "CUBESANDBOX_ENDPOINT", "CUBESANDBOX_SANDBOX_ID", "CUBESANDBOX_ENVD_PORT":
+			t.Errorf("per-sandbox identity %s must not be injected into bridge Pod", e.Name)
+		}
 	}
 }
 
