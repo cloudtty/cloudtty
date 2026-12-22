@@ -72,7 +72,7 @@ func (b *Backend) Open(ctx context.Context, ref backends.SandboxRef, opts backen
 	token := b.cfg.tokenFor(ref)
 	host := b.cfg.hostFor(ref)
 
-	shell, args := b.cfg.Shell, b.cfg.Args
+	shell, args := b.cfg.shellFor(ref), b.cfg.Args
 	if opts.Shell != "" {
 		shell = opts.Shell
 	}

@@ -138,3 +138,28 @@ func TestDirectModeSendsNoProxyHost(t *testing.T) {
 		t.Fatalf("direct-mode Host = %q, want the endpoint's own host", got)
 	}
 }
+
+// TestShellForResolution verifies the shell priority chain: per-sandbox CR
+// config > deployment default (Config.Shell from CUBESANDBOX_SHELL) > the
+// /bin/sh fallback applied by withDefaults.
+func TestShellForResolution(t *testing.T) {
+	cfg := Config{Shell: "/bin/bash"} // deployment default
+
+	// No per-sandbox override: deployment default wins.
+	ref := backends.SandboxRef{Config: map[string]string{}}
+	if got := cfg.shellFor(ref); got != "/bin/bash" {
+		t.Fatalf("shell without ref override = %q, want /bin/bash", got)
+	}
+
+	// CR backend.config.shell overrides the deployment default.
+	ref.Config[RefKeyShell] = "/usr/bin/zsh"
+	if got := cfg.shellFor(ref); got != "/usr/bin/zsh" {
+		t.Fatalf("shell with ref override = %q, want /usr/bin/zsh", got)
+	}
+
+	// No default at all: withDefaults supplies the /bin/sh fallback.
+	bare := Config{}.withDefaults()
+	if got := bare.shellFor(backends.SandboxRef{}); got != DefaultShell {
+		t.Fatalf("shell fallback = %q, want %s", got, DefaultShell)
+	}
+}
