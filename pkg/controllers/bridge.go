@@ -59,23 +59,33 @@ const (
 	bridgeConditionType = "cloudtty.io/BackendReady"
 )
 
-// bridgeTimingEnvKeys are optional bridge timing knobs copied from the
+// bridgeDefaultEnvKeys are deployment-level defaults copied from the
 // controller process env into each bridge Pod. Unset keys are skipped so the
-// bridge falls back to its built-in defaults. Kept as a list so the controller
-// needs no new flags or CRD fields to tune bridge behavior.
-var bridgeTimingEnvKeys = []string{
+// bridge falls back to its built-in defaults. Per-CR values always win: the
+// bridge applies these as adapter defaults, which CLOUDSHELL_BACKEND_CONFIG
+// and CLOUDSHELL_SESSION_SPEC override.
+//
+// Only stateless defaults belong here. Per-sandbox identity (endpoint,
+// sandboxID, envd port) must NOT be listed — injecting one globally would
+// point every CloudShell at the same sandbox. Those stay in the CR config.
+var bridgeDefaultEnvKeys = []string{
+	// Bridge timing knobs (no CRD field; deployment concern).
 	"BRIDGE_BUFFER_LIMIT",
 	"BRIDGE_GRACE_PERIOD",
 	"BRIDGE_HEARTBEAT_INTERVAL",
 	"BRIDGE_PONG_TIMEOUT",
+	// Default shell for CubeSandbox sessions. /bin/bash reinstalls the SIGINT
+	// handler at startup so Ctrl-C works; the adapter's /bin/sh fallback does
+	// not. A CR's spec.session.shell still overrides this.
+	"CUBESANDBOX_SHELL",
 }
 
-// bridgeTimingEnv returns the timing env vars set on the controller process,
-// for injection into a bridge Pod. Values are passed through verbatim; the
-// bridge validates them and applies defaults for anything malformed.
-func bridgeTimingEnv() []corev1.EnvVar {
+// bridgeDefaultEnv returns the deployment-level env vars set on the controller
+// process, for injection into a bridge Pod. Values are passed through verbatim;
+// the bridge validates them and applies defaults for anything malformed.
+func bridgeDefaultEnv() []corev1.EnvVar {
 	var out []corev1.EnvVar
-	for _, key := range bridgeTimingEnvKeys {
+	for _, key := range bridgeDefaultEnvKeys {
 		if v, ok := os.LookupEnv(key); ok {
 			out = append(out, corev1.EnvVar{Name: key, Value: v})
 		}
@@ -172,7 +182,7 @@ func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev
 						{Name: bridgeEnvNamespace, Value: cs.Namespace},
 						{Name: bridgeEnvName, Value: cs.Name},
 						{Name: bridgeEnvSessionKey, Value: fmt.Sprintf("%s/%s", cs.Namespace, cs.Name)},
-					}, bridgeTimingEnv()...),
+					}, bridgeDefaultEnv()...),
 					Resources: corev1.ResourceRequirements{},
 				},
 			},
