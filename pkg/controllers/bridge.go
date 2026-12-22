@@ -54,8 +54,9 @@ const (
 	bridgeEnvSessionKey  = "CLOUDSHELL_SESSION_KEY"
 
 	// bridgeConditionType is surfaced on status.conditions for backend errors
-	// (unknown type, invalid config). It is display-only.
-	bridgeConditionType = "BackendReady"
+	// (unknown type, invalid config). It is display-only. Kubernetes requires
+	// condition types to be qualified as "domain/name" (see GatewayRouteReadyCondition).
+	bridgeConditionType = "cloudtty.io/BackendReady"
 )
 
 // bridgeTimingEnvKeys are optional bridge timing knobs copied from the

@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -92,6 +93,14 @@ func TestBridgeAllowedType(t *testing.T) {
 	}
 	if !bridgeAllowedType(c, "cubesandbox") {
 		t.Fatal("injected registry must allow cubesandbox")
+	}
+}
+
+func TestBridgeConditionTypeQualified(t *testing.T) {
+	// metav1.Condition.Type must be "domain/name" (k8s validation regex);
+	// a bare name makes every status update fail and the CR never gets Ready.
+	if !strings.Contains(bridgeConditionType, "/") {
+		t.Fatalf("bridgeConditionType %q is not qualified as domain/name", bridgeConditionType)
 	}
 }
 
