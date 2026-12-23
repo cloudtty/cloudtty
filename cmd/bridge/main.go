@@ -78,15 +78,10 @@ func main() {
 
 	// Backend registry. Adapters are compiled into the bridge process.
 	//   echo        : in-process echo backend for protocol verification (Sub-2b).
-	//   substrate   : Sub-3 — inject ttyd + connect to its WS.
-	//   cubesandbox : Sub-4 — envd process.Process Connect-RPC.
+	//   cubesandbox : CubeSandbox envd process.Process Connect-RPC adapter (Sub-4).
 	switch backendType {
 	case "echo":
 		reg.Register("echo", echo.New())
-	case "substrate":
-		// Sub-3 wires the substrate adapter here. Until then, fail loudly at
-		// startup rather than accept sessions that can never open.
-		klog.Fatalf("backend type %q is not registered yet (wired in Sub-3)", backendType)
 	case "cubesandbox":
 		reg.Register("cubesandbox", cubesandbox.New(cubesandboxConfig()))
 	default:

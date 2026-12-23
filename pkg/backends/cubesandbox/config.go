@@ -39,7 +39,7 @@ const (
 
 	// SandboxRef config keys. The controller fills these from the CR; direct
 	// testing can set them by hand. Values override Config defaults.
-	RefKeyEndpoint  = "endpoint"  // envd/proxy base URL, e.g. http://172.16.176.14:20088
+	RefKeyEndpoint  = "endpoint"  // envd/proxy base URL, e.g. http://cube-proxy.cube-system.svc:80
 	RefKeyToken     = "token"     // optional bearer token
 	RefKeySandboxID = "sandboxID" // CubeSandbox sandbox id; enables cube-proxy Host routing
 	RefKeyEnvDPort  = "envdPort"  // guest port in the proxy Host (default 49983)

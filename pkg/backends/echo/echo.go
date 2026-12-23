@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package echo provides a minimal in-process SandboxBackend that echoes
 // input. It exists so the bridge Pod built in Sub-2b is end-to-end usable for
-// protocol verification before a real adapter (substrate, Sub-3) is wired in.
+// protocol verification without a real sandbox backend.
 // It is NOT a production sandbox backend: it never touches a real terminal or
 // sandbox, and is only selected when backend.type is "echo".
 package echo

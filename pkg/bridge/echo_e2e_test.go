@@ -29,8 +29,8 @@ import (
 
 // TestEchoBackendThroughServer proves the exact assembly used by cmd/bridge
 // (echo backend -> Registry -> Server) works end to end: WS handshake, banner
-// output, input echo. This is the bridge Pod's runnable path in Sub-2b before
-// the substrate adapter (Sub-3) is wired.
+// output, input echo. This is the bridge Pod's runnable path in Sub-2b without
+// a real sandbox backend.
 func TestEchoBackendThroughServer(t *testing.T) {
 	registry := NewRegistry(testConfig())
 	registry.Register("echo", echo.New())

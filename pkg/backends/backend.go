@@ -36,7 +36,6 @@ type SandboxBackend interface {
 	// Ready ensures the sandbox is in an exec-able state. Only idempotent,
 	// reportable wake/restore actions are allowed; it must not create, pause,
 	// or delete the sandbox.
-	//   substrate    : wake a SUSPENDED actor; restart a frozen ttyd
 	//   CubeSandbox  : snapshot restore / state check
 	//   OpenShell    : exec only during Ready phase
 	//   agent-sandbox: wait for Pod Running

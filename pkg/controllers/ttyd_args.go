@@ -39,8 +39,8 @@ type TTYDDefaults struct {
 //
 // This is a pure extraction of the arg assembly that used to live inline in
 // StartupWorker (cloudshell_controller.go). It must stay byte-for-byte
-// identical to that logic: both the legacy kubectl-exec path and the substrate
-// bridge adapter call it, so a single source of truth avoids divergence.
+// identical to that logic: the legacy kubectl-exec path uses it, and keeping a
+// single source of truth avoids divergence with future bridge adapters.
 func BuildTTYDArgs(cs *cloudshellv1alpha1.CloudShell, kubeConfig string, defaults TTYDDefaults) ([]string, error) {
 	var podName, namespace, container, ps1, credential string
 	serverBufferSize := defaults.ServerBufferSize

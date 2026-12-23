@@ -74,11 +74,11 @@ spec:
                     additionalProperties:
                       type: string
                     description: |-
-                      Config carries backend-specific location data (e.g. substrate:
-                      {atespace, actor, port}). Credentials are referenced by name only.
+                      Config carries backend-specific location data (e.g. cubesandbox:
+                      {endpoint, sandboxID, shell}). Credentials are referenced by name only.
                     type: object
                   type:
-                    description: Type is a free-form backend registry key (e.g. "substrate").
+                    description: Type is a free-form backend registry key (e.g. "cubesandbox").
                     maxLength: 63
                     minLength: 1
                     pattern: ^[a-z0-9][a-z0-9-]*$

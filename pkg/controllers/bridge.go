@@ -117,16 +117,15 @@ func bridgePodName(cs *cloudshellv1alpha1.CloudShell) string {
 
 // bridgeAllowedType validates backend.type against the controller's registry.
 // A nil registry accepts the built-in types:
-//   - substrate:   the P1 target adapter (wired in Sub-3)
 //   - echo:        in-process verification backend (Sub-2b)
-//   - cubesandbox: CubeSandbox envd adapter (wired in Sub-4)
+//   - cubesandbox: CubeSandbox envd adapter (Sub-4)
 //
 // Extra types can be injected via WithBridgeConfig without changing the CRD.
 func bridgeAllowedType(c *Controller, typeName string) bool {
 	if c.backendTypes != nil {
 		return c.backendTypes[typeName]
 	}
-	return typeName == "substrate" || typeName == "echo" || typeName == "cubesandbox"
+	return typeName == "echo" || typeName == "cubesandbox"
 }
 
 // desiredBridgePod builds the bridge Pod spec. Pure function apart from the
@@ -292,8 +291,8 @@ func (c *Controller) syncBridge(ctx context.Context, cs *cloudshellv1alpha1.Clou
 
 // removeBridge is the backend-path branch of removeCloudshell. It deletes the
 // bridge Pod and route but never calls Teardown on the sandbox — cloudtty does
-// not own the sandbox and must not delete it. Substrate helper cleanup (ttyd
-// process injected by the adapter) is wired in Sub-3 via backend Teardown.
+// not own the sandbox and must not delete it. Backend-specific helper cleanup,
+// if any, belongs in the adapter's Teardown implementation.
 func (c *Controller) removeBridge(ctx context.Context, cs *cloudshellv1alpha1.CloudShell) error {
 	pod := &corev1.Pod{}
 	key := types.NamespacedName{Namespace: cs.Namespace, Name: bridgePodName(cs)}

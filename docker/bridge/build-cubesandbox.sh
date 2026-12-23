@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the lightweight CubeSandbox bridge image (distroless, no substrate tools).
+# Build the lightweight CubeSandbox bridge image (distroless, no external tools).
 #
 # Cross-compiles the bridge binary on the host with Go's native cross-compiler
 # (building inside Docker under QEMU on arm64 Macs segfaults in the asm step),
