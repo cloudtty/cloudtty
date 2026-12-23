@@ -20,8 +20,8 @@ import "context"
 
 // SandboxRef is backend-specific location data. It is a map rather than a
 // strongly typed struct so new sandboxes can be added without changing the
-// CRD schema. Config holds keys such as atespace / actor / port /
-// openshellGateway.
+// CRD schema. Config holds keys such as endpoint / sandboxID / shell for
+// CubeSandbox.
 type SandboxRef struct {
 	Backend   string
 	Namespace string
