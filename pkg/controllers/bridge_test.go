@@ -39,8 +39,8 @@ func backendCloudShell() *cloudshellv1alpha1.CloudShell {
 		},
 		Spec: cloudshellv1alpha1.CloudShellSpec{
 			Backend: &cloudshellv1alpha1.BackendRef{
-				Type:   "substrate",
-				Config: map[string]string{"atespace": "ate-env", "actor": "tty-demo", "port": "7681"},
+				Type:   "cubesandbox",
+				Config: map[string]string{"endpoint": "http://10.233.33.33:80", "sandboxID": "demo-sandbox", "shell": "/bin/bash"},
 			},
 		},
 	}
@@ -68,9 +68,6 @@ func TestBridgePodNameAndSelectorLabel(t *testing.T) {
 
 func TestBridgeAllowedType(t *testing.T) {
 	c := &Controller{}
-	if !bridgeAllowedType(c, "substrate") {
-		t.Fatal("default registry must allow substrate")
-	}
 	if !bridgeAllowedType(c, "echo") {
 		t.Fatal("default registry must allow echo (verification backend)")
 	}
@@ -82,8 +79,8 @@ func TestBridgeAllowedType(t *testing.T) {
 	}
 
 	c = (&Controller{}).WithBridgeConfig("", map[string]bool{"cubesandbox": true})
-	if bridgeAllowedType(c, "substrate") {
-		t.Fatal("injected registry must not implicitly allow substrate")
+	if bridgeAllowedType(c, "echo") {
+		t.Fatal("injected registry must not implicitly allow echo")
 	}
 	if !bridgeAllowedType(c, "cubesandbox") {
 		t.Fatal("injected registry must allow cubesandbox")
@@ -140,7 +137,7 @@ func TestDesiredBridgePod(t *testing.T) {
 	for _, e := range pod.Spec.Containers[0].Env {
 		env[e.Name] = e.Value
 	}
-	if env[bridgeEnvBackendType] != "substrate" {
+	if env[bridgeEnvBackendType] != "cubesandbox" {
 		t.Fatalf("backend type env = %q", env[bridgeEnvBackendType])
 	}
 	if env[bridgeEnvSessionKey] != "team-a/demo" {
@@ -151,7 +148,7 @@ func TestDesiredBridgePod(t *testing.T) {
 	if err := json.Unmarshal([]byte(env[bridgeEnvBackendCfg]), &cfg); err != nil {
 		t.Fatalf("backend config env is not JSON: %v (%q)", err, env[bridgeEnvBackendCfg])
 	}
-	if cfg["actor"] != "tty-demo" || cfg["port"] != "7681" {
+	if cfg["endpoint"] != "http://10.233.33.33:80" || cfg["sandboxID"] != "demo-sandbox" || cfg["shell"] != "/bin/bash" {
 		t.Fatalf("backend config = %#v", cfg)
 	}
 }
@@ -199,7 +196,7 @@ func TestDesiredBridgePodDefaultEnvPassthrough(t *testing.T) {
 	}
 
 	// The base env keys must still be present.
-	if env[bridgeEnvBackendType] != "substrate" {
+	if env[bridgeEnvBackendType] != "cubesandbox" {
 		t.Errorf("base backend env lost: %q", env[bridgeEnvBackendType])
 	}
 }

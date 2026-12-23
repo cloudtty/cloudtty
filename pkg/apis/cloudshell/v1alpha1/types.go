@@ -139,14 +139,14 @@ type CloudShellSpec struct {
 // backend-specific; unknown keys are ignored and each adapter validates its
 // own required keys. Credentials must be Secret references, never inlined.
 type BackendRef struct {
-	// Type is a free-form backend registry key (e.g. "substrate").
+	// Type is a free-form backend registry key (e.g. "cubesandbox").
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]*$`
 	Type string `json:"type"`
 
-	// Config carries backend-specific location data (e.g. substrate:
-	// {atespace, actor, port}). Credentials are referenced by name only.
+	// Config carries backend-specific location data (e.g. cubesandbox:
+	// {endpoint, sandboxID, shell}). Credentials are referenced by name only.
 	// +optional
 	Config map[string]string `json:"config,omitempty"`
 }

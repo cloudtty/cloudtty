@@ -1,11 +1,9 @@
 # Lightweight bridge image for CubeSandbox (and echo) backends.
 #
-# Unlike Dockerfile (the substrate image), this runtime carries no substrate
-# tooling: no ate-env, no kubectl-ate, no ttyd. The CubeSandbox adapter is a
-# pure Go HTTP client that speaks Connect-RPC to envd / cube-proxy, so the
-# image only needs the bridge binary and CA certificates. substrate is still
-# compiled into the binary (all backends share one main.go) but its case is
-# inert without those executables; use the other image for substrate.
+# Unlike Dockerfile (which bundles external sandbox tools), this runtime carries
+# no external executables at all. The CubeSandbox adapter is a pure Go HTTP
+# client that speaks Connect-RPC to envd / cube-proxy, so the image only needs
+# the bridge binary and CA certificates.
 #
 # Build context is the repository root. Cross-compile the binary on the host
 # first (Go's native cross-compiler avoids QEMU segfaults seen in the in-Docker
