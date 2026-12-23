@@ -1,3 +1,326 @@
+## Unreleased
+
+### Features
+
+### Fixes
+
+### Maintenance
+
+## 1.47.1
+
+### Fixes
+- `HaveHTTPStatus`, `HaveHTTPBody`, `HaveHTTPHeaderWithValue`, `gbytes.Say`, `gexec.Exit` and the `gleak` goroutine matchers (`IgnoringTopFunction`, `IgnoringInBacktrace`, `IgnoringGoroutines`, `IgnoringCreator`) return their usual wrong-type error instead of panicking when ACTUAL is a typed nil, such as the `*http.Response` of a failed request.  Thanks @Mohanad49! (#952, #953)
+
+## 1.47.0
+
+### Behaviour change
+- `Eventually` passes a callback that takes a `context.Context` a context derived from the assertion's own, with `Eventually`'s timeout as its deadline (when it has one: a context with no explicit timeout still means none), so a callback blocked on its context returns at the timeout and the failure reports `Timed out` at the right time instead of running on until the parent context ends.  The derived context keeps the parent's values and is shared by every poll; a parent that is cancelled or has an earlier deadline is still reported as `Context was cancelled (cause: ...)`.  A callback whose context parameter is a narrower interface than the derived context, such as Ginkgo's `SpecContext`, still receives the parent.  `Consistently` is unchanged.  This is a behaviour change: the context is now cancelled when `Eventually` returns, so a callback that hands it to a goroutine meant to outlive the assertion must use a context of its own, and a final poll still in flight at the timeout is now cancelled rather than allowed to finish.  Thanks @pohly for the report! (#716)
+
+### Features
+- Every ghttp `Verify*` handler's failure message opens with the request it was checking, its method and URI with the query, so a failure among several handlers says which request it was: `GET /b?x=1: Method mismatch`.  Handlers that had no description now have a short one, such as `Content-Type mismatch`.  The description text is otherwise unchanged, but a test that matches a ghttp failure message from its start, or in full, will see the new prefix (#404)
+- `BeAssignableToError(&target)` succeeds if ACTUAL is an error that is, or wraps, one that `errors.As` can assign to `target`, seeing through `fmt.Errorf("%w")` and `errors.Join`; the error found is assigned to `target` so it can be asserted on afterwards.  A target `errors.As` would panic on is reported as an error instead.  It is a separate matcher because a pointer to an error is itself an error, which made overloading `MatchError` ambiguous (#439)
+- The opt-in `success` package, meant to be dot-imported, has `Successfully(v, err)`: `foo := Successfully(Bar(42))` returns `foo`, or fails the spec at the calling line if the error is non-nil, returning the zero value if the fail handler returns.  It uses the global Gomega, so inside `Eventually(func(g Gomega) {...})` it fails the spec instead of retrying; there, `foo := SuccessfullyFetch(Bar(42)).In(g)` fails through `g` at the calling line, so `Eventually` retries.  Thanks @thediveo for the proposal! (#628)
+- `VerifyAll(func())` and `VerifyAll(func(g Gomega))` run every assertion in the function and report all of the failures as one failure, each listed in order with the file and line of the assertion that made it and its message indented beneath, instead of stopping at the first.  The failure goes through the global fail handler, so `RegisterFailHandler` or `RegisterTestingT` is needed.  The `func()` form catches failures from the global `Expect`/`Eventually`/`Consistently` by temporarily replacing the global fail handler, so it is not safe across goroutines; the `func(g Gomega)` form asserts through the `g` it is given (which may be used from goroutines the function starts), never touches the global fail handler, and is safe to run in parallel.  If the function panics, the failures so far are reported and the panic is raised again; anything other than those two function shapes is reported as a failure.  Thanks @nathanperkins for the request! (#676)
+
+### Fixes
+- `MatchFields`, `MatchAllFields`, `MatchKeys` and `MatchAllKeys` failure messages open with the actual struct or map, such as `Expected <pkg.Status>: {Phase: "Running", Count: 2} to match fields: {...}`, instead of the struct's type name printed as if it were a `<string>` actual (and an empty `<string>:` for a map).  `PointTo(MatchFields(...))` shows the struct pointed to.  The per-field and per-key messages are unchanged.  Thanks @jhr22 for the fix in #692 and @squeedee for the report! (#559)
+- `ContainSubstring`, `HavePrefix`, `HaveSuffix`, `MatchRegexp`, `MatchJSON`, `MatchXML` and `MatchYAML` document, and name in their error messages, the types they accept: `string`, `[]byte`, `fmt.Stringer` and `json.RawMessage`, not just "a string or stringer".  Thanks @davidhsingyuchen! (#595)
+- `ghttp.VerifyBasicAuth` fails the test instead of panicking when the Authorization header is missing, shorter than `Basic `, or uses another scheme; it reports `Authorization header must use the Basic scheme` and stops at the first failure (#404)
+
+### Maintenance
+- Enforce gofmt in CI, and format the two files that had drifted (#593)
+- Rewrite the `gexec.Build` docs for Go modules instead of GOPATH, and show how to build a package in another module with `go build`'s `-C` flag (#340)
+- Point to [fdooze](https://github.com/thediveo/fdooze), a separate Linux-only package, for detecting leaked file descriptors in the `gleak` docs (#545)
+- Show how to compare slices of structs on chosen fields with `BeComparableTo` and `cmpopts` (#724)
+- Show how to compare a struct for equality except for chosen fields, with `BeComparableTo` and `SatisfyAll`, in the `gstruct` docs (#197)
+- Show how `--poll-progress-after` reports what a slow `Eventually` is waiting on (#720)
+
+## 1.46.0
+
+### Features
+- format: maps print their keys in sorted order, so the same map always formats the same way: numbers by value, strings lexically, structs and arrays field by field, and keys of different types in a `map[any]` by type name.  A map keyed by pointers is ordered by address, which is stable within a run but can differ between runs.  A value under a `NaN` key prints rather than showing `nil` [68e0287, e7cc63a]
+- format: a pointer that is merely shared prints in full once and then as `0x… (shown above)`; only a true cycle is labelled `(cyclic reference)` [e7cc63a]
+
+### Fixes
+- `Or`'s failure message lists each matcher's own failure message instead of `%!s(...)` noise, and a negated `And` (`NotTo(And(...))`) does the same; with no matchers at all they print `[]`.  Thanks @nunnatsa (#951) [8555b26, 4d0893d, 824b266]
+- `BeTrue()` and `BeFalse()` return their usual "Expected a boolean" error for a nil actual instead of panicking [9b77518]
+
+## 1.45.1
+
+### Maintenance
+- The minimum supported Go is now 1.26.7, as ginkgo/v2 v2.37.0 requires it [779a21f]
+- Update dependencies, notably ginkgo/v2 v2.37.0 and golang.org/x/net v0.65.0 [779a21f]
+
+## 1.45.0
+
+### Features
+- `ContainMap(expected)` succeeds if ACTUAL contains every key/value pair in EXPECTED (each entry checked as `HaveKeyWithValue` would, with all missing keys and mismatched values reported together). Thanks @AdamMagued (#762, #935) [25763b8]
+- ghttp: `VerifyForm` and `VerifyFormKV` understand `multipart/form-data`, and new `VerifyFormFile` verifies uploaded files. Thanks @stareezy-1 (#363, #936) [e79118f]
+- ghttp: `OrderedHandlers(handlers...)` responds to successive calls on a route with each handler in turn, and fails once they are all used.  Thanks @AdamMagued (#594, #742, #938) [6fd6de9]
+- `HaveLen` and `HaveCap` accept a matcher as well as a count, e.g. `HaveLen(BeNumerically(">", 5))`.  Note: their parameter is now `any` rather than `int`, so code that stores `HaveLen` in a `func(int) types.GomegaMatcher` or does arithmetic on `HaveLenMatcher.Count` needs a small change.  Thanks @AdamMagued (#767, #939) [6375ae5]
+
+### Fixes
+- format: truncated string diffs are sliced by character rather than by byte, so multi-byte (accented, CJK, emoji) strings are no longer garbled, and `CharactersAroundMismatchToInclude = 0` no longer panics.  Thanks @b84330808 (#940, #941) [e4e2e59]
+- format: formatting a map no longer panics with an index out of range if the map changes while it is being formatted.  Concurrent map access is still a data race in the caller (#855).  Thanks @AdamMagued (#937) [57758f4]
+- gexec: the early-exit specs assert that the wait short-circuited instead of timing child processes, fixing flakes.  Thanks @businessdeveloper69 (#942, #943) [782b8a1]
+- gmeasure: the sampling-duration spec asserts a deterministic bound on the number of samples instead of a timing-sensitive approximation (#942) [ed4bea1]
+- ghttp: `GHTTPWithGomega.RespondWithJSONEncoded` reports failures through its own Gomega instance rather than the global one [820ad4d]
+
+### Maintenance
+- The minimum supported Go is now 1.26, the oldest supported Go release [187ddf0]
+- Update dependencies, notably ginkgo/v2 v2.35.0, golang.org/x/net v0.63.0, google.golang.org/protobuf v1.36.12, and go.yaml.in/yaml/v3 v3.0.6 [1f9f365]
+- Update GitHub Actions to actions/checkout@v7 and actions/setup-go@v7 [287f38b]
+- Remove Dependabot and CodeQL configuration [e992929]
+- Add `make deps-check`, `make deps-update` and `make deps` (scripts/deps.sh) for the dependency refresh [a1185e6]
+- gomega plugin: the ghttp skill corrects `VerifyRequest`'s path argument (a string or matcher, not a regexp) and `WrapHandler`'s ordering, and documents `VerifyHost`, `VerifyMimeType`, `VerifyProtoRepresenting`, `RespondWithProto` and `NewGHTTPWithGomega` [ffdf93e]
+
+## 1.44.0
+
+### Fixes
+- `BeNumerically` compares signed and unsigned integers by value: `-1` no longer equals `uint64(math.MaxUint64)` and `uint(5)` is now greater than `-3` (#925) [26e3c6b]
+- `BeNumerically("~")` no longer overflows when computing the distance between extreme integers (#928) [1955764]
+- `BeNumerically("==", x, threshold)` now honors the threshold for floats, as it already did for integers (#927) [10e2aca]
+- `HaveKeyWithValue` succeeds if any key accepted by the key matcher has a matching value, rather than depending on map iteration order (#929) [ffc577a]
+- `HaveKey` and `HaveKeyWithValue` treat key and value matcher errors like `ContainElement` does: a match wins, and an error is only reported when nothing matches (#926) [dc91598]
+- `MatchJSON` no longer treats numbers too large for a float64 as equal to one another (#930) [9d619a5]
+- `MatchJSON` compares integers beyond ±2^53 exactly, so neighboring large integers (e.g. IDs) no longer match; all other numbers are still compared as float64s (#931) [8ef1aa7, 630fe12]
+- `HaveExactElements` reports missing or extra elements that start at index 0, and reports the first extra element's index rather than the last (#934) [af1b777]
+- `MatchYAML` compares every document in a multi-document stream rather than only the first; empty documents (e.g. a leading or trailing `---`) are ignored (#933) [2773796]
+- `MatchXML` ignores namespace prefixes: elements and attributes are compared by namespace URI, and the URIs declared on each element must match whatever prefix they are bound to (#932) [c0dbd89, 2565350]
+
+## 1.43.1
+
+### Maintenance
+- Update go.yaml.in/yaml/v3 to v3.0.5 [d547015]
+- Releases are now cut by a GitHub Actions workflow (Actions -> Release -> Run workflow) rather than by hand, with changelog entries collected under `## Unreleased` as the work happens.  Releases still ship the stripped-down tree on `master-lite` - tests removed and Ginkgo dropped from `go.mod` - and the workflow now builds it and checks it on every push.  See RELEASING.md. [e9dc84d]
+
+## 1.43.0
+
+### Features
+
+Add gomock adaptor extension for using Gomega matchers with gomock
+
+## 1.42.1
+
+Bump Dependencies
+
+## 1.42.0
+
+Add a set of Claude skill as a marketplace plugin
+
+## 1.41.0
+
+### Features
+
+Add `BeASlice` and `BeAnArray` matchers
+
+### Fixes
+
+Object formatting now detects pointer cycles to avoid runaway formatting output.
+
+## 1.40.0
+
+We're adopting a new release strategy to minimize dependency bloat in projects that consume Gomega.  It is a limitation of the go mod toolchain that _test_ subdependencies of your project's direct dependencies get pulled in as *indirect* dependencies.  In the case of Gomega, this ends up pulling in all of Ginkgo into your `go.mod` even if you are only using Gomega (Gomega uses Ginkgo for its own tests).
+
+Going forward, releases will strip out all tests, tidy up the `go.mod` and then push this stripped down version to a new `master-lite` branch.  These stripped-down versions will receive the `vx.y.z` git tag and will be picked up by the go toolchain.
+
+Please open an issue if this new release process causes unexpected changes for your projects.
+
+## 1.39.1
+
+Update all dependencies.  This auto-updated the required version of Go to 1.24, consistent with the fact that Go 1.23 has been out of support for almost six months.
+
+## 1.39.0
+
+### Features
+
+Add `MatchErrorStrictly` which only passes if `errors.Is(actual, expected)` returns true.  `MatchError`, by contrast, will fallback to string comparison.
+
+## 1.38.3
+
+### Fixes
+make string formatitng more consistent for users who use format.Object directly
+
+## 1.38.2
+
+- roll back to go 1.23.0 [c404969]
+
+## 1.38.1
+
+### Fixes
+
+Numerous minor fixes and dependency bumps
+
+## 1.38.0
+
+### Features
+- gstruct handles extra unexported fields [4ee7ed0]
+
+### Fixes
+- support [] in IgnoringTopFunction function signatures (#851) [36bbf72]
+
+### Maintenance
+- Bump golang.org/x/net from 0.40.0 to 0.41.0 (#846) [529d408]
+- Fix typo [acd1f55]
+- Bump google.golang.org/protobuf from 1.36.5 to 1.36.6 (#835) [bae65a0]
+- Bump nokogiri from 1.18.4 to 1.18.8 in /docs (#842) [8dda91f]
+- Bump golang.org/x/net from 0.39.0 to 0.40.0 (#843) [212d812]
+- Bump github.com/onsi/ginkgo/v2 from 2.23.3 to 2.23.4 (#839) [59bd7f9]
+- Bump nokogiri from 1.18.1 to 1.18.4 in /docs (#834) [328c729]
+- Bump uri from 1.0.2 to 1.0.3 in /docs (#826) [9a798a1]
+- Bump golang.org/x/net from 0.37.0 to 0.39.0 (#841) [04a72c6]
+
+## 1.37.0
+
+### Features
+- add To/ToNot/NotTo aliases for AsyncAssertion [5666f98]
+
+## 1.36.3
+
+### Maintenance
+
+- bump all the things [adb8b49]
+- chore: replace `interface{}` with `any` [7613216]
+- Bump google.golang.org/protobuf from 1.36.1 to 1.36.5 (#822) [9fe5259]
+- remove spurious "toolchain" from go.mod (#819) [a0e85b9]
+- Bump golang.org/x/net from 0.33.0 to 0.35.0 (#823) [604a8b1]
+- Bump activesupport from 6.0.6.1 to 6.1.7.5 in /docs (#772) [36fbc84]
+- Bump github-pages from 231 to 232 in /docs (#778) [ced70d7]
+- Bump rexml from 3.2.6 to 3.3.9 in /docs (#788) [c8b4a07]
+- Bump github.com/onsi/ginkgo/v2 from 2.22.1 to 2.22.2 (#812) [06431b9]
+- Bump webrick from 1.8.1 to 1.9.1 in /docs (#800) [b55a92d]
+- Fix typos (#813) [a1d518b]
+
+## 1.36.2
+
+### Maintenance
+- Bump google.golang.org/protobuf from 1.35.1 to 1.36.1 (#810) [9a7609d]
+- Bump golang.org/x/net from 0.30.0 to 0.33.0 (#807) [b6cb028]
+- Bump github.com/onsi/ginkgo/v2 from 2.20.1 to 2.22.1 (#808) [5756529]
+- Bump nokogiri from 1.16.3 to 1.16.5 in /docs (#757) [dabc12e]
+
+## 1.36.1
+
+### Fixes
+- Fix https://github.com/onsi/gomega/issues/803 [1c6c112]
+- resolves onsi/gomega#696: make HaveField great on pointer receivers given only a non-addressable value [4feb9d7]
+
+## 1.36.0
+
+### Features
+- new: make collection-related matchers Go 1.23 iterator aware [4c964c6]
+
+### Maintenance
+- Replace min/max helpers with built-in min/max [ece6872]
+- Fix some typos in docs [8e924d7]
+
+## 1.35.1
+
+### Fixes
+- Export EnforceDefaultTimeoutsWhenUsingContexts and DisableDefaultTimeoutsWhenUsingContext [ca36da1]
+
+## 1.35.0
+
+### Features
+
+- You can now call `EnforceDefaultTimeoutsWhenUsingContexts()` to have `Eventually` honor the default timeout when passed a context.  (prior to this you had to expclility add a timeout) [e4c4265]
+- You can call `StopTrying(message).Successfully()` to abort a `Consistently` early without failure [eeca931]
+
+### Fixes
+
+- Stop memoizing the result of `HaveField` to avoid unexpected errors when used with async assertions. [3bdbc4e]
+
+### Maintenance
+
+- Bump all dependencies [a05a416]
+
+## 1.34.2
+
+Require Go 1.22+
+
+### Maintenance
+- bump ginkgo as well [c59c6dc]
+- bump to go 1.22 - remove x/exp dependency [8158b99]
+
+## 1.34.1
+
+### Maintenance
+- Use slices from exp/slices to keep golang 1.20 compat [5e71dcd]
+
+## 1.34.0
+
+### Features
+- Add RoundTripper method to ghttp.Server [c549e0d]
+
+### Fixes
+- fix incorrect handling of nil slices in HaveExactElements (fixes #771) [878940c]
+- issue_765 - fixed bug in Hopcroft-Karp algorithm [ebadb67]
+
+### Maintenance
+- bump ginkgo [8af2ece]
+- Fix typo in docs [123a071]
+- Bump github.com/onsi/ginkgo/v2 from 2.17.2 to 2.17.3 (#756) [0e69083]
+- Bump google.golang.org/protobuf from 1.33.0 to 1.34.1 (#755) [2675796]
+- Bump golang.org/x/net from 0.24.0 to 0.25.0 (#754) [4160c0f]
+- Bump github-pages from 230 to 231 in /docs (#748) [892c303]
+
+## 1.33.1
+
+### Fixes
+- fix confusing eventually docs [3a66379]
+
+### Maintenance
+- Bump github.com/onsi/ginkgo/v2 from 2.17.1 to 2.17.2 [e9bc35a]
+
+## 1.33.0
+
+### Features
+
+`Receive` not accepts `Receive(<POINTER>, MATCHER>)`, allowing you to pick out a specific value on the channel that satisfies the provided matcher and is stored in the provided pointer.
+
+### Maintenance
+- Bump github.com/onsi/ginkgo/v2 from 2.15.0 to 2.17.1 (#745) [9999deb]
+- Bump github-pages from 229 to 230 in /docs (#735) [cb5ff21]
+- Bump golang.org/x/net from 0.20.0 to 0.23.0 (#746) [bac6596]
+
+## 1.32.0
+
+### Maintenance
+- Migrate github.com/golang/protobuf to google.golang.org/protobuf [436a197]
+  
+  This release drops the deprecated github.com/golang/protobuf and adopts google.golang.org/protobuf.  Care was taken to ensure the release is backwards compatible (thanks @jbduncan !).  Please open an issue if you run into one.
+
+- chore: test with Go 1.22 (#733) [32ef35e]
+- Bump golang.org/x/net from 0.19.0 to 0.20.0 (#717) [a0d0387]
+- Bump github-pages and jekyll-feed in /docs (#732) [b71e477]
+- docs: fix typo and broken anchor link to gstruct [f460154]
+- docs: fix HaveEach matcher signature [a2862e4]
+
+## 1.31.1
+
+### Fixes
+- Inverted arguments order of FailureMessage of BeComparableToMatcher [e0dd999]
+- Update test in case keeping msg is desired [ad1a367]
+
+### Maintenance
+- Show how to import the format sub package [24e958d]
+- tidy up go.sum [26661b8]
+- bump dependencies [bde8f7a]
+
+## 1.31.0
+
+### Features
+- Async assertions include context cancellation cause if present [121c37f]
+
+### Maintenance
+- Bump minimum go version [dee1e3c]
+- docs: fix typo in example usage "occured" -> "occurred" [49005fe]
+- Bump actions/setup-go from 4 to 5 (#714) [f1c8757]
+- Bump github/codeql-action from 2 to 3 (#715) [9836e76]
+- Bump github.com/onsi/ginkgo/v2 from 2.13.0 to 2.13.2 (#713) [54726f0]
+- Bump golang.org/x/net from 0.17.0 to 0.19.0 (#711) [df97ecc]
+- docs: fix `HaveExactElement` typo (#712) [a672c86]
+
 ## 1.30.0
 
 ### Features
@@ -192,7 +515,7 @@
 
 ### Features
 
-Introducting [gcustom](https://onsi.github.io/gomega/#gcustom-a-convenient-mechanism-for-buildling-custom-matchers) - a convenient mechanism for building custom matchers.
+Introducing [gcustom](https://onsi.github.io/gomega/#gcustom-a-convenient-mechanism-for-buildling-custom-matchers) - a convenient mechanism for building custom matchers.
 
 This is an RC release for `gcustom`.  The external API may be tweaked in response to feedback however it is expected to remain mostly stable.
 
@@ -331,7 +654,7 @@ These improvements are all documented in [Gomega's docs](https://onsi.github.io/
 - Fix max number of samples in experiments on non-64-bit systems. (#528) [1c84497]
 - Remove dependency on ginkgo v1.16.4 (#530) [4dea8d5]
 - Fix for Go 1.18 (#532) [56d2a29]
-- Document precendence of timeouts (#533) [b607941]
+- Document precedence of timeouts (#533) [b607941]
 
 ## 1.18.1
 
@@ -348,7 +671,7 @@ These improvements are all documented in [Gomega's docs](https://onsi.github.io/
 ## Fixes
 - Gomega now uses ioutil for Go 1.15 and lower (#492) - official support is only for the most recent two major versions of Go but this will unblock users who need to stay on older unsupported versions of Go. [c29c1c0]
 
-## Maintenace
+## Maintenance
 - Remove Travis workflow (#491) [72e6040]
 - Upgrade to Ginkgo 2.0.0 GA [f383637]
 - chore: fix description of HaveField matcher (#487) [2b4b2c0]
@@ -596,7 +919,7 @@ Improvements:
 
 - Added `BeSent` which attempts to send a value down a channel and fails if the attempt blocks.  Can be paired with `Eventually` to safely send a value down a channel with a timeout.
 - `Ω`, `Expect`, `Eventually`, and `Consistently` now immediately `panic` if there is no registered fail handler.  This is always a mistake that can hide failing tests.
-- `Receive()` no longer errors when passed a closed channel, it's perfectly fine to attempt to read from a closed channel so Ω(c).Should(Receive()) always fails and Ω(c).ShoudlNot(Receive()) always passes with a closed channel.
+- `Receive()` no longer errors when passed a closed channel, it's perfectly fine to attempt to read from a closed channel so Ω(c).Should(Receive()) always fails and Ω(c).ShouldNot(Receive()) always passes with a closed channel.
 - Added `HavePrefix` and `HaveSuffix` matchers.
 - `ghttp` can now handle concurrent requests.
 - Added `Succeed` which allows one to write `Ω(MyFunction()).Should(Succeed())`.
@@ -606,7 +929,7 @@ Improvements:
 - `ghttp` servers can take an `io.Writer`.  `ghttp` will write a line to the writer when each request arrives.
 - Added `WithTransform` matcher to allow munging input data before feeding into the relevant matcher
 - Added boolean `And`, `Or`, and `Not` matchers to allow creating composite matchers
-- Added `gbytes.TimeoutCloser`, `gbytes.TimeoutReader`, and `gbytes.TimeoutWriter` - these are convenience wrappers that timeout if the underlying Closer/Reader/Writer does not return within the alloted time.
+- Added `gbytes.TimeoutCloser`, `gbytes.TimeoutReader`, and `gbytes.TimeoutWriter` - these are convenience wrappers that timeout if the underlying Closer/Reader/Writer does not return within the allotted time.
 - Added `gbytes.BufferReader` - this constructs a `gbytes.Buffer` that asynchronously reads the passed-in `io.Reader` into its buffer.
 
 Bug Fixes:
@@ -651,7 +974,7 @@ New Matchers:
 
 Updated Matchers:
 
-- `Receive` matcher can take a matcher as an argument and passes only if the channel under test receives an objet that satisfies the passed-in matcher.
+- `Receive` matcher can take a matcher as an argument and passes only if the channel under test receives an object that satisfies the passed-in matcher.
 - Matchers that implement `MatchMayChangeInTheFuture(actual interface{}) bool` can inform `Eventually` and/or `Consistently` when a match has no chance of changing status in the future.  For example, `Receive` returns `false` when a channel is closed.
 
 Misc:
