@@ -394,6 +394,14 @@ CloudTTY 还提供了开发者模式。
      bash run.sh "kubectl -n $NS logs -f $POD"
      ```
 
+## 许可证
+
+CloudTTY 采用 [Apache License 2.0](LICENSE) 许可证。内置的 ttyd 前端和二进制
+仍为 MIT 许可（见 [html/LICENSE](html/LICENSE)）。文档按
+CNCF 知识产权政策以 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 提供。
+
+贡献需要 DCO 签名，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## 特别鸣谢
 
 CloudTTY 这个项目的很多技术实现基于 [ttyd](https://github.com/tsl0922/ttyd)，非常感谢 `tsl0922`、`yudai` 和社区开发者们的努力.

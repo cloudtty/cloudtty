@@ -64,3 +64,45 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       - name: Run unit tests
         run: make test
+
+  license-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+      - name: Verify SPDX headers and license files
+        run: make verify
+
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check DCO sign-off on PR commits
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mapfile -t commits < <(
+            gh api --paginate "repos/${{ github.repository }}/pulls/${PR_NUMBER}/commits" \
+              --jq '.[] | [.sha, (.commit.message | @base64)] | @tsv'
+          )
+          failed=0
+          for line in "${commits[@]}"; do
+            sha="${line%%$'\t'*}"
+            message="$(printf '%s' "${line#*$'\t'}" | base64 -d)"
+            if ! grep -qiE '^Signed-off-by: .+ <[^>]+@[^>]+>' <<<"${message}"; then
+              echo "::error::commit ${sha} is missing a DCO Signed-off-by line"
+              failed=1
+            fi
+          done
+          if [[ ${failed} -ne 0 ]]; then
+            echo "Sign off every commit with 'git commit -s' (see CONTRIBUTING.md)."
+            exit 1
+          fi
+          echo "DCO sign-off verified for ${#commits[@]} commit(s)."

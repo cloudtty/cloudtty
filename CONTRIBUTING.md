@@ -15,6 +15,8 @@ Welcome to CloudTTY!
 - [Contributor Workflow](#contributor-workflow)
   - [Creating Pull Requests](#creating-pull-requests)
   - [Code Review](#code-review)
+- [License and Developer Certificate of Origin](#license-and-developer-certificate-of-origin)
+  - [DCO sign-off](#dco-sign-off)
 
 # Before you get started
 
@@ -91,3 +93,31 @@ To make it easier for your PR to receive reviews, consider that reviewers will n
 * Follow [good coding guidelines](https://github.com/golang/go/wiki/CodeReviewComments)
 * Write [good commit messages](https://chris.beams.io/posts/git-commit/)
 * Break large changes into a logical series of smaller patches which individually make easily understandable changes, and in aggregate solve a broader issue
+
+# License and Developer Certificate of Origin
+
+CloudTTY is licensed under the [Apache License 2.0](LICENSE). By submitting a
+contribution you agree to the following:
+
+- **Inbound = outbound**: contributions are made available to the project under
+  Apache-2.0, the same terms under which the project distributes them. If your
+  change includes third-party code under a different license, call it out in the
+  pull request and keep its copyright and license notices in that component's
+  license file (for example `html/LICENSE`).
+- You have the right to submit the contribution under those terms, as described
+  by the [Developer Certificate of Origin](https://developercertificate.org/).
+
+## DCO sign-off
+
+Every commit in a pull request must include a `Signed-off-by` line. Use the
+`-s` flag and Git adds it automatically:
+
+```bash
+git commit -s -m "your commit message"
+```
+
+The line looks like `Signed-off-by: Jane Doe <jane@example.com>` and certifies
+that you wrote the patch or otherwise have the right to submit it under the
+project license. A DCO check runs on pull requests and fails on unsigned
+commits; fix them with `git commit --amend -s` or `git rebase --signoff`.
+Commits that predate this policy are not retroactively re-signed.
