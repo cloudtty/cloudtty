@@ -1,0 +1,43 @@
+name: Check Bridge Frontend
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+      - dev/sandbox
+    paths:
+      - 'html/**'
+      - 'pkg/bridge/web/index.html'
+      - '.github/workflows/check-bridge-frontend.yaml'
+
+jobs:
+  check-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18.16.0'
+
+      - name: Install frontend dependencies
+        working-directory: html
+        run: yarn install --frozen-lockfile
+
+      - name: Rebuild inline frontend
+        working-directory: html
+        run: yarn inline
+
+      - name: Verify embedded frontend is in sync
+        run: |
+          if [ ! -f pkg/bridge/web/index.html ]; then
+            echo "::error::pkg/bridge/web/index.html is missing"
+            exit 1
+          fi
+          if ! git diff --quiet -- pkg/bridge/web/index.html; then
+            echo "::error::pkg/bridge/web/index.html is out of date; rebuild with: cd html && yarn install --frozen-lockfile && yarn inline && cp dist/inline.html ../pkg/bridge/web/index.html"
+            exit 1
+          fi

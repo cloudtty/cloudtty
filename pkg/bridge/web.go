@@ -24,6 +24,13 @@ import (
 
 // webFS holds the cloudtty terminal frontend. It is the same inline build
 // that ttyd serves, embedded so a bridge Pod only needs its own binary.
+// Regenerate it from html/src with (node 18.16.0):
+//
+//   cd html && yarn install --frozen-lockfile && yarn inline
+//   cp html/dist/inline.html pkg/bridge/web/index.html
+//
+// .github/workflows/check-bridge-frontend.yaml verifies this file stays in
+// sync with the frontend sources.
 //
 //go:embed web/index.html
 var webFS embed.FS
