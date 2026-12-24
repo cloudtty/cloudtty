@@ -2,7 +2,7 @@
 // +build tools
 
 /*
-Copyright 2022-2026 The CloudTTY Authors.
+Copyright The CloudTTY Authors.
 
 SPDX-License-Identifier: Apache-2.0
 

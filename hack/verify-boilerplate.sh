@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
+#
+# Copyright The CloudTTY Authors.
+#
+# SPDX-License-Identifier: Apache-2.0
 
-# Verifies that every non-vendored Go file carries the project's license header
-# and that the license files are present at the repository root.
+# Verifies that every tracked non-vendored Go file carries the exact license
+# header block from hack/boilerplate.go.txt and that the license files exist.
 
 set -o errexit
 set -o nounset
@@ -10,8 +14,13 @@ set -o pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "ERROR: ${BASH_SOURCE[0]} must run inside a git work tree" >&2
+  exit 1
+fi
+
 SPDX_TAG='SPDX-License-Identifier: Apache-2.0'
-COPYRIGHT='Copyright 2022-2026 The CloudTTY Authors.'
+COPYRIGHT='Copyright The CloudTTY Authors.'
 BOILERPLATE='hack/boilerplate.go.txt'
 
 failed=0
@@ -21,30 +30,35 @@ fail() {
   failed=1
 }
 
-# The template used by controller-gen must match what we enforce below.
-if ! grep -qF "${SPDX_TAG}" "${BOILERPLATE}" || ! grep -qF "${COPYRIGHT}" "${BOILERPLATE}"; then
-  fail "${BOILERPLATE} must declare '${SPDX_TAG}' and '${COPYRIGHT}'"
-fi
+# Validate the template itself first so a truncated template cannot silently
+# propagate a broken header into every file.
+for required in "${SPDX_TAG}" "${COPYRIGHT}" \
+  'Licensed under the Apache License, Version 2.0' \
+  'limitations under the License.'; do
+  if ! grep -qF "${required}" "${BOILERPLATE}"; then
+    fail "${BOILERPLATE} is missing required text '${required}'"
+  fi
+done
+
+# Compare the whole header block rather than individual lines. Scan only files
+# in the git index (tracked or staged) so untracked local scratch files do not
+# fail local runs. Build tags or markers before the comment block are allowed.
+expected_header="$(cat "${BOILERPLATE}")"
 
 count=0
 while IFS= read -r file; do
   count=$((count + 1))
-  # Build constraints may precede the license block, so inspect the file head.
-  head_block="$(head -n 25 "${file}")"
-  if ! grep -qF "${SPDX_TAG}" <<<"${head_block}"; then
-    fail "${file} is missing '${SPDX_TAG}' in its header"
-  elif ! grep -qF "${COPYRIGHT}" <<<"${head_block}"; then
-    fail "${file} is missing '${COPYRIGHT}' in its header"
+  head_block="$(head -c 4096 "${file}")"
+  if [[ "${head_block}" != *"${expected_header}"* ]]; then
+    fail "${file} does not match the header block in ${BOILERPLATE} near the top of the file"
   fi
-done < <(find . -name '*.go' \
-  -not -path './vendor/*' \
-  -not -path './.git/*' \
-  -not -path './bin/*' \
-  -not -path './testbin/*' \
-  | sort)
+done < <(git ls-files -- '*.go' \
+  ':(exclude)vendor/*' \
+  ':(exclude)bin/*' \
+  ':(exclude)testbin/*')
 
 if [[ ${count} -eq 0 ]]; then
-  fail "no Go files found; something is wrong with the scan"
+  fail "no tracked Go files found; something is wrong with the scan"
 fi
 
 # License files that must exist at the repository root and in the ttyd subtree.
@@ -58,4 +72,4 @@ if [[ ${failed} -ne 0 ]]; then
   exit 1
 fi
 
-echo "Verified ${count} Go files and license artifacts."
+echo "Verified ${count} tracked Go files and license artifacts."

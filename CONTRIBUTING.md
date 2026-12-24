@@ -96,16 +96,18 @@ To make it easier for your PR to receive reviews, consider that reviewers will n
 
 # License and Developer Certificate of Origin
 
-CloudTTY is licensed under the [Apache License 2.0](LICENSE). By submitting a
-contribution you agree to the following:
+CloudTTY's code is licensed under the [Apache License 2.0](LICENSE), and its
+documentation under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+By submitting a contribution you agree to the following:
 
-- **Inbound = outbound**: contributions are made available to the project under
-  Apache-2.0, the same terms under which the project distributes them. If your
-  change includes third-party code under a different license, call it out in the
-  pull request and keep its copyright and license notices in that component's
-  license file (for example `html/LICENSE`).
-- You have the right to submit the contribution under those terms, as described
-  by the [Developer Certificate of Origin](https://developercertificate.org/).
+- **Inbound = outbound**: code contributions are made available under Apache-2.0,
+  and documentation contributions (such as `README*.md` and files under `docs/`)
+  are made available under CC BY 4.0 — the same terms under which the project
+  distributes them. If your change includes third-party code under a different
+  license, call it out in the pull request and keep its copyright and license
+  notices in that component's license file (for example `html/LICENSE`).
+- You have the right to submit the contribution under the applicable license
+  above, as described by the [Developer Certificate of Origin](https://developercertificate.org/).
 
 ## DCO sign-off
 

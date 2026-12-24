@@ -64,8 +64,8 @@ fmt: ## Run go fmt against code.
 vet: ## Run go vet against code.
 	go vet ./...
 
-.PHONY: verify
-verify: ## Verify SPDX license headers and required license artifacts.
+.PHONY: verify-boilerplate
+verify-boilerplate: ## Verify SPDX license headers and required license artifacts.
 	bash hack/verify-boilerplate.sh
 
 .PHONY: test
