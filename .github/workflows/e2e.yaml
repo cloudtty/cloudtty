@@ -5,6 +5,7 @@ on:
   pull_request:
     branches:
       - main
+      - dev/sandbox
     paths-ignore:
       - docs/**
       - '**/*.md'
