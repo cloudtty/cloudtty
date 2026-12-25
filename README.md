@@ -314,6 +314,15 @@ spec:
   once: false
 ```
 
+## License
+
+CloudTTY is licensed under the [Apache License 2.0](LICENSE). The bundled ttyd
+frontend and binary remain MIT-licensed (see [html/LICENSE](html/LICENSE)).
+Documentation is made available under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) per the CNCF IP policy.
+
+Contributions require a DCO sign-off; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Special Thanks
 
 This project is based on https://github.com/tsl0922/ttyd. Many thanks to `tsl0922`, `yudai`, and the community.
