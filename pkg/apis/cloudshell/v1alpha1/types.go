@@ -128,6 +128,29 @@ type CloudShellSpec struct {
 	// Ttyd project called client options, Reference: https://github.com/tsl0922/ttyd/wiki/Client-Options.
 	// +optional
 	TtydClientOptions map[string]string `json:"ttydClientOptions,omitempty"`
+
+	// Backend selects a non-default sandbox backend. When unset, the existing
+	// Kubernetes Pod + ttyd + kubectl exec path is used and all fields below
+	// are ignored. Backend type validity is checked by the controller against
+	// the backend registry, not by the CRD schema.
+	// +optional
+	Backend *BackendRef `json:"backend,omitempty"`
+}
+
+// BackendRef identifies a sandbox backend instance. Config keys are
+// backend-specific; unknown keys are ignored and each adapter validates its
+// own required keys. Credentials must be Secret references, never inlined.
+type BackendRef struct {
+	// Type is a free-form backend registry key (e.g. "cubesandbox").
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]*$`
+	Type string `json:"type"`
+
+	// Config carries backend-specific location data (e.g. cubesandbox:
+	// {endpoint, sandboxID, shell}). Credentials are referenced by name only.
+	// +optional
+	Config map[string]string `json:"config,omitempty"`
 }
 
 type ResourceSetting struct {

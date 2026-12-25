@@ -63,6 +63,29 @@ spec:
           spec:
             description: Spec defines the desired behavior of the cloudshell.
             properties:
+              backend:
+                description: |-
+                  Backend selects a non-default sandbox backend. When unset, the existing
+                  Kubernetes Pod + ttyd + kubectl exec path is used and all fields below
+                  are ignored. Backend type validity is checked by the controller against
+                  the backend registry, not by the CRD schema.
+                properties:
+                  config:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Config carries backend-specific location data (e.g. cubesandbox:
+                      {endpoint, sandboxID, shell}). Credentials are referenced by name only.
+                    type: object
+                  type:
+                    description: Type is a free-form backend registry key (e.g. "cubesandbox").
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9][a-z0-9-]*$
+                    type: string
+                required:
+                - type
+                type: object
               cleanup:
                 description: Cleanup specified whether to delete cloudshell resources
                   when corresponding job status is completed.
