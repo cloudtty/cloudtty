@@ -7,6 +7,7 @@ import (
 	"github.com/onsi/ginkgo/v2/ginkgo/build"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/generators"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/ginkgo/labels"
 	"github.com/onsi/ginkgo/v2/ginkgo/outline"
 	"github.com/onsi/ginkgo/v2/ginkgo/run"
@@ -25,12 +26,15 @@ func GenerateCommands() []command.Command {
 		generators.BuildGenerateCommand(),
 		labels.BuildLabelsCommand(),
 		outline.BuildOutlineCommand(),
+		outline.BuildListPendingCommand(),
 		unfocus.BuildUnfocusCommand(),
 		BuildVersionCommand(),
 	}
 }
 
 func main() {
+	internal.NoteIgnoredSignals()
+	internal.ForgetInheritedLifeline()
 	program = command.Program{
 		Name:           "ginkgo",
 		Heading:        fmt.Sprintf("Ginkgo Version %s", types.VERSION),
@@ -42,6 +46,8 @@ func main() {
 			{Name: "nodot", Deprecation: types.Deprecations.Nodot()},
 		},
 	}
+	program.Commands = append(program.Commands, program.BuildCompletionCommand())
+	program.Exiter = internal.Exit
 
 	program.RunAndExit(os.Args)
 }
