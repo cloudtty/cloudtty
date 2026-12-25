@@ -1,6 +1,6 @@
 # Build the manager binary
-# golang 1.25.7+ fixes CVE-2025-68121 (crypto/tls accepts invalid certificates)
-FROM golang:1.26.10 AS builder
+# golang 1.26.12+ fixes CVE-2025-68121 and the Go 1.26.12 stdlib advisories
+FROM golang:1.26.12 AS builder
 
 ENV CGO_ENABLED=0
 ENV GOOS=linux
