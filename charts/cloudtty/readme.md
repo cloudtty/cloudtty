@@ -2,6 +2,11 @@
 
 cloudtty is an easy-to-use operator to run web terminal and cloud shell intended for a kubernetes-native environment. more information [CloudTTY](https://github.com/cloudtty/cloudtty/blob/main/README.md)
 
+## Compatibility Notes
+
+- The CloudShell images (`cloudshell` and `cloudshell-kylin`) bundle `kubectl` v1.37.x (upgraded from v1.34.2). The chart's post-install/post-upgrade CRD hook also runs `kubectl apply` from the CloudShell image.
+- Per the Kubernetes [version skew policy](https://kubernetes.io/releases/version-skew-policy/#kubectl), `kubectl` v1.37 is officially supported for API servers v1.36–v1.38. Kubernetes **1.36** is therefore the minimum recommended cluster version for the bundled client. Clusters on v1.33–v1.35 are outside the official skew window.
+
 ## Install
 
 First, add the CloudTTY chart repo to your local repository.

@@ -1,5 +1,5 @@
 # Build the manager binary
-FROM golang:1.21.11 AS builder
+FROM golang:1.26.12 AS builder
 
 ENV CGO_ENABLED=0
 ENV GOOS=linux
