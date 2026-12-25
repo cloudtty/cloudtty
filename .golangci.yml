@@ -1,6 +1,3 @@
-# golangci-lint v2 configuration.
-# Migrated from the v1 config; the enabled linter set is unchanged
-# (exportloopref and typecheck were dropped: both are obsolete in v2).
 version: "2"
 run:
   timeout: 30m
@@ -10,9 +7,6 @@ linters:
   default: none
   enable:
     - asciicheck
-    # depguard and revive were unintentional no-ops under the v1 config
-    # (empty blacklist / no revive rules); re-enabling them is deferred
-    # to a dedicated cleanup PR.
     - durationcheck
     - goheader
     - goprintffuncname

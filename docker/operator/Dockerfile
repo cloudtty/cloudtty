@@ -1,5 +1,4 @@
 # Build the manager binary
-# golang 1.26.12+ fixes CVE-2025-68121 and the Go 1.26.12 stdlib advisories
 FROM golang:1.26.12 AS builder
 
 ENV CGO_ENABLED=0
