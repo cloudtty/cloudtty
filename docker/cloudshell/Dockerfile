@@ -9,9 +9,9 @@ RUN yarn install
 COPY html/ /app/
 RUN yarn run build
 
-# helm-kubectl 4.3.3 ships helm v4.3.3, kubectl v1.37.3 and yq built on a
+# helm-kubectl 3.22.2 ships helm v3.22.2, kubectl v1.37.4 and yq on a
 # fixed Go toolchain (>= 1.25.7), resolving CVE-2025-68121 and friends.
-FROM ghcr.io/dtzar/helm-kubectl:4.3.3
+FROM ghcr.io/cloudtty/helm-kubectl:3.22.2
 SHELL [ "/bin/bash", "-c" ]
 
 ARG TTYD_VERSION=1.7.8
