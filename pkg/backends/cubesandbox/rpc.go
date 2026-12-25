@@ -141,12 +141,16 @@ func newClient(h *http.Client) *client {
 	return &client{http: h}
 }
 
-// applyRequestHeaders sets the optional bearer token and cube-proxy routing
-// Host. req.Host must be used (not Header.Set("Host")): Go's http.Client
-// ignores a Host header set via Header and sends the URL host instead.
+// applyRequestHeaders sets the optional cube-proxy traffic token and routing
+// Host. cube-proxy's Restrict Public Access gate checks traffic tokens, not
+// Authorization: Bearer. req.Host must be used (not Header.Set("Host")): Go's
+// http.Client ignores a Host header set via Header and sends the URL host.
 func (c *client) applyRequestHeaders(req *http.Request, token, host string) {
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		// E2B-compatible header first; cube-proxy also accepts its native
+		// alias. Sending both covers gateways that check either name.
+		req.Header.Set("e2b-traffic-access-token", token)
+		req.Header.Set("cube-traffic-access-token", token)
 	}
 	if host != "" {
 		req.Host = host

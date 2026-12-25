@@ -40,7 +40,7 @@ const (
 	// SandboxRef config keys. The controller fills these from the CR; direct
 	// testing can set them by hand. Values override Config defaults.
 	RefKeyEndpoint  = "endpoint"  // envd/proxy base URL, e.g. http://cube-proxy.cube-system.svc:80
-	RefKeyToken     = "token"     // optional bearer token
+	RefKeyToken     = "token"     // optional cube-proxy traffic token
 	RefKeySandboxID = "sandboxID" // CubeSandbox sandbox id; enables cube-proxy Host routing
 	RefKeyEnvDPort  = "envdPort"  // guest port in the proxy Host (default 49983)
 	RefKeyShell     = "shell"     // shell/command to start in the PTY (e.g. /bin/bash)
@@ -57,10 +57,10 @@ type Config struct {
 	// Endpoint is the default base URL for envd / cube-proxy. A SandboxRef
 	// may override it per sandbox with RefKeyEndpoint.
 	Endpoint string
-	// Token is an optional bearer token. A SandboxRef may override it with
-	// RefKeyToken. The transport always sends it as Authorization: Bearer;
-	// if cube-proxy expects a different header, wrap the endpoint behind a
-	// sidecar rather than teaching the adapter proxy-specific auth.
+	// Token is an optional cube-proxy traffic token for sandboxes with
+	// Restrict Public Access enabled. A SandboxRef may override it with
+	// RefKeyToken. The transport sends it in e2b-traffic-access-token and
+	// cube-traffic-access-token headers on every request.
 	Token string
 	// SandboxID, when set, makes every request carry
 	// "Host: <EnvDPort>-<SandboxID>.cube-proxy" so cube-proxy routes to the

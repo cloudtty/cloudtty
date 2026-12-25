@@ -49,12 +49,21 @@ type fakeEnvD struct {
 	signalCh chan string
 	listRaw  string
 
-	hosts []string // r.Host of every request, for cube-proxy routing tests
+	hosts       []string // r.Host of every request, for cube-proxy routing tests
+	tokens      []string // e2b-traffic-access-token of every request
+	altTokens   []string // cube-traffic-access-token of every request
+	authHeaders []string // Authorization of every request
+
+	// requireToken, when set, enforces cube-proxy's Restrict Public Access gate.
+	requireToken string
 }
 
 func (f *fakeEnvD) recordHost(r *http.Request) {
 	f.mu.Lock()
 	f.hosts = append(f.hosts, r.Host)
+	f.tokens = append(f.tokens, r.Header.Get("e2b-traffic-access-token"))
+	f.altTokens = append(f.altTokens, r.Header.Get("cube-traffic-access-token"))
+	f.authHeaders = append(f.authHeaders, r.Header.Get("Authorization"))
 	f.mu.Unlock()
 }
 
@@ -79,6 +88,16 @@ func newFakeEnvD() *fakeEnvD {
 func (f *fakeEnvD) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.recordHost(r)
+		if f.requireToken != "" {
+			got := r.Header.Get("e2b-traffic-access-token")
+			if got == "" {
+				got = r.Header.Get("cube-traffic-access-token")
+			}
+			if got != f.requireToken {
+				http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+				return
+			}
+		}
 		switch {
 		case r.URL.Path == "/health":
 			w.WriteHeader(f.healthCode)
