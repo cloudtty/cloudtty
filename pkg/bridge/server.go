@@ -150,9 +150,13 @@ func (s *Server) serveConn(ws *websocket.Conn) {
 		}
 		switch frame.Kind {
 		case InputData:
-			_ = sess.Write(frame.Data)
+			if err := sess.Write(frame.Data); err != nil {
+				_ = websocket.Message.Send(ws, EncodeOutput([]byte("bridge: input failed: "+err.Error()+"\r\n")))
+			}
 		case InputResize:
-			_ = sess.Resize(frame.Resize.Rows, frame.Resize.Columns)
+			if err := sess.Resize(frame.Resize.Rows, frame.Resize.Columns); err != nil {
+				_ = websocket.Message.Send(ws, EncodeOutput([]byte("bridge: resize failed: "+err.Error()+"\r\n")))
+			}
 		case InputPause, InputResume, InputAuth:
 			// flow control and auth are accepted but not acted on in 2a.
 		}

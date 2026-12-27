@@ -98,26 +98,38 @@ func (s *bridgeSession) pump(out <-chan backends.OutputChunk) {
 		if len(chunk.Data) == 0 {
 			continue
 		}
+		// Hold s.mu across the client decision and the buffer writes: an
+		// attach replaying history holds the same lock, so no live frame can
+		// overtake the replayed bytes.
 		s.mu.Lock()
 		client := s.client
-		s.mu.Unlock()
-
 		// Always keep a rolling snapshot of recent output. This is what makes
 		// a takeover attach able to repaint the last screen (prompt included)
 		// even though the offline buffer was drained by the previous client.
 		s.recent.Write(chunk.Data)
+		if client == nil {
+			s.buf.Write(chunk.Data)
+			s.mu.Unlock()
+			continue
+		}
+		s.mu.Unlock()
 
-		frame := EncodeOutput(chunk.Data)
-		if client != nil {
-			// Browser online: write directly. A slow browser blocks this
-			// pump, which is the backpressure the contract requires.
-			if err := client.WriteFrame(frame); err != nil {
-				// Write failed: treat as a disconnect, detach and buffer.
-				s.detach(client)
+		// Browser online: write directly. A slow browser blocks this
+		// pump, which is the backpressure the contract requires.
+		if err := client.WriteFrame(EncodeOutput(chunk.Data)); err != nil {
+			// Write failed: treat as a disconnect, detach and buffer — unless
+			// a takeover client already replaced it, in which case deliver to
+			// the new client instead of leaving a stale chunk in buf.
+			s.detach(client)
+			s.mu.Lock()
+			replacement := s.client
+			if replacement == nil {
 				s.buf.Write(chunk.Data)
 			}
-		} else {
-			s.buf.Write(chunk.Data)
+			s.mu.Unlock()
+			if replacement != nil {
+				_ = replacement.WriteFrame(EncodeOutput(chunk.Data))
+			}
 		}
 	}
 	// Channel closed without an End chunk is an adapter violation; the pump's
@@ -149,20 +161,10 @@ func (s *bridgeSession) attach(client browserConn) error {
 	default:
 	}
 	old := s.client
-	s.client = client
-	if s.grace != nil {
-		s.grace.Stop()
-		s.grace = nil
-	}
-	s.mu.Unlock()
 
-	if old != nil && old != client {
-		_ = old.Close()
-	}
-
-	// Heartbeat wiring.
-	client.SetPongHandler(func() { /* liveness recorded by the WS adapter */ })
-
+	// Replay before publishing s.client, under the same lock the pump uses:
+	// history (offline buffer or rolling snapshot) must reach the new browser
+	// before any live output, otherwise the two can interleave out of order.
 	if data, truncated := s.buf.Drain(); len(data) > 0 || truncated {
 		if truncated {
 			_ = client.WriteFrame(EncodeOutput([]byte("\r\n[output truncated while disconnected]\r\n")))
@@ -177,6 +179,23 @@ func (s *bridgeSession) attach(client browserConn) error {
 		// attached client sees only capabilities and no prompt until it types.
 		_ = client.WriteFrame(EncodeOutput(recent))
 	}
+
+	s.client = client
+	if s.grace != nil {
+		s.grace.Stop()
+		s.grace = nil
+	}
+	// Flush anything buffered while we were replaying, still under the lock so
+	// its frames follow the replay and precede the pump's live frames.
+	if data, _ := s.buf.Drain(); len(data) > 0 {
+		_ = client.WriteFrame(EncodeOutput(data))
+	}
+	s.mu.Unlock()
+
+	if old != nil && old != client {
+		_ = old.Close()
+	}
+	client.SetPongHandler(func() { /* liveness recorded by the WS adapter */ })
 	return nil
 }
 
@@ -194,12 +213,16 @@ func (s *bridgeSession) detach(client browserConn) {
 	}
 	s.grace = time.AfterFunc(s.cfg.GracePeriod, func() {
 		s.mu.Lock()
-		if s.client == nil {
+		if s.client != nil {
 			s.mu.Unlock()
-			s.endWith(backends.EndEvent{Kind: backends.EndEventUnknown})
 			return
 		}
+		// Finish the transition while still holding s.mu: unlocking before
+		// endWith would let a reconnecting attach succeed and then get killed
+		// by this timer callback.
+		client, ended := s.endWithLocked()
 		s.mu.Unlock()
+		s.finishEnd(client, ended)
 	})
 	s.mu.Unlock()
 }
@@ -217,15 +240,41 @@ func (s *bridgeSession) Resize(rows, cols uint16) error {
 	return s.term.Resize(rows, cols)
 }
 
-func (s *bridgeSession) endWith(ev backends.EndEvent) {
+// endWithLocked transitions the session to ended and returns the browser
+// connection to close plus whether this call performed the transition.
+// Caller must hold s.mu.
+func (s *bridgeSession) endWithLocked() (browserConn, bool) {
+	var client browserConn
+	ended := false
 	s.closeOnce.Do(func() {
-		s.mu.Lock()
+		ended = true
+		client = s.client
 		s.client = nil
 		if s.grace != nil {
 			s.grace.Stop()
+			s.grace = nil
 		}
-		s.mu.Unlock()
 		close(s.done)
-		_ = s.term.Close()
 	})
+	return client, ended
+}
+
+func (s *bridgeSession) endWith(ev backends.EndEvent) {
+	s.mu.Lock()
+	client, ended := s.endWithLocked()
+	s.mu.Unlock()
+	s.finishEnd(client, ended)
+}
+
+func (s *bridgeSession) finishEnd(client browserConn, ended bool) {
+	if !ended {
+		return
+	}
+	_ = s.term.Close()
+	if client != nil {
+		// Closing the browser connection unblocks serveConn's read loop so the
+		// frontend does not keep showing a connected terminal after the
+		// session has ended.
+		_ = client.Close()
+	}
 }

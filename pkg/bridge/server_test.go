@@ -19,6 +19,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -202,9 +203,14 @@ func TestEndToEndResizeCapabilityGate(t *testing.T) {
 	if got["resize"] != false {
 		t.Fatalf("prefs.resize = %v, want false", got["resize"])
 	}
-	// Sending a resize to a no-resize backend must not crash the bridge.
+	// Sending a resize to a no-resize backend must not crash the bridge; the
+	// rejection is surfaced to the browser before the next echo.
 	_ = websocket.Message.Send(ws, []byte(`1{"columns":80,"rows":24}`))
 	_ = websocket.Message.Send(ws, []byte("0ping"))
+	errMsg := recvUntilOutput(t, ws, 2*time.Second)
+	if !strings.Contains(string(errMsg), "resize failed") {
+		t.Fatalf("first output = %q, want a resize failure notice", errMsg)
+	}
 	echo := recvUntilOutput(t, ws, 2*time.Second)
 	if string(echo) != "echo:ping" {
 		t.Fatalf("echo = %q, want echo:ping", echo)
@@ -318,7 +324,7 @@ func TestSessionEndEventExited(t *testing.T) {
 
 	s := newBridgeSession("k", fake, testCaps(), cfg)
 	s.start()
-	c := &fakeConn{frames: make(chan []byte, 64)}
+	c := newSyncConn()
 	if err := s.attach(c); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -328,6 +334,57 @@ func TestSessionEndEventExited(t *testing.T) {
 	case <-s.done:
 	case <-time.After(time.Second):
 		t.Fatal("session did not close on exited end event")
+	}
+	deadline := time.Now().Add(time.Second)
+	for !c.isClosed() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !c.isClosed() {
+		t.Fatal("browser connection stayed open after exited end event")
+	}
+}
+
+// failingWriteBackend injects a Write error into the backend session so the
+// server's input failure feedback can be tested over a real WebSocket.
+type failingWriteBackend struct {
+	*fakeBackend
+	err error
+}
+
+func (b *failingWriteBackend) Open(ctx context.Context, ref backends.SandboxRef, opts backends.OpenOptions) (backends.TerminalSession, error) {
+	term, err := b.fakeBackend.Open(ctx, ref, opts)
+	if err != nil {
+		return nil, err
+	}
+	term.(*fakeSession).writeErr = b.err
+	return term, nil
+}
+
+func TestEndToEndInputErrorFeedback(t *testing.T) {
+	registry := NewRegistry(testConfig())
+	registry.Register("test", &failingWriteBackend{
+		fakeBackend: newFakeBackend(testCaps()),
+		err:         errors.New("write rejected"),
+	})
+	resolver := func(r *http.Request) (ResolvedTarget, error) {
+		return ResolvedTarget{
+			SessionKey: "cs-uid-input-err",
+			Ref:        backends.SandboxRef{Backend: "test", Namespace: "ns", Name: "sandbox"},
+			Opts:       backends.OpenOptions{Rows: 40, Cols: 120, Shell: "/bin/sh"},
+		}, nil
+	}
+	srv := httptest.NewServer(NewServer(registry, resolver, testConfig()).Handler())
+	defer srv.Close()
+
+	ws := dialWS(t, srv)
+	defer ws.Close()
+	_ = recvFrame(t, ws, 2*time.Second) // capability preferences
+
+	_ = websocket.Message.Send(ws, []byte(`{"AuthToken":""}`))
+	_ = websocket.Message.Send(ws, []byte("0ping"))
+	msg := recvUntilOutput(t, ws, 2*time.Second)
+	if !strings.Contains(string(msg), "input failed: write rejected") {
+		t.Fatalf("output = %q, want input failure notice", msg)
 	}
 }
 

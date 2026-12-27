@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/cloudtty/cloudtty/pkg/backends"
+	"golang.org/x/sync/singleflight"
 )
 
 var (
@@ -39,6 +40,10 @@ type Registry struct {
 	backends map[string]backends.SandboxBackend
 	sessions map[string]*bridgeSession
 	cfg      Config
+	// opening deduplicates concurrent GetOrOpen calls for the same key so two
+	// browsers arriving together never open two backend sessions and overwrite
+	// each other in sessions (leaking the first one's PTY and pump).
+	opening singleflight.Group
 }
 
 func NewRegistry(cfg Config) *Registry {
@@ -77,40 +82,60 @@ func (r *Registry) Capabilities(ctx context.Context, ref backends.SandboxRef) (b
 // existing session is alive it is reused, which is what lets a reconnecting
 // browser attach to the same session without a new backend Open.
 func (r *Registry) GetOrOpen(ctx context.Context, key string, ref backends.SandboxRef, opts backends.OpenOptions) (*bridgeSession, error) {
+	if s := r.liveSession(key); s != nil {
+		return s, nil
+	}
+
+	v, err, _ := r.opening.Do(key, func() (interface{}, error) {
+		// Another caller may have finished opening while we waited for the
+		// singleflight slot.
+		if s := r.liveSession(key); s != nil {
+			return s, nil
+		}
+
+		b, ok := r.backend(ref.Backend)
+		if !ok {
+			return nil, ErrBackendUnknown
+		}
+		if err := b.Ready(ctx, ref); err != nil {
+			return nil, err
+		}
+		caps, err := b.Capabilities(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		term, err := b.Open(ctx, ref, opts)
+		if err != nil {
+			return nil, err
+		}
+
+		s := newBridgeSession(key, term, caps, r.cfg)
+		r.mu.Lock()
+		r.sessions[key] = s
+		r.mu.Unlock()
+		s.start()
+		return s, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*bridgeSession), nil
+}
+
+// liveSession returns the session for key if it has not ended.
+func (r *Registry) liveSession(key string) *bridgeSession {
 	r.mu.RLock()
 	s, ok := r.sessions[key]
 	r.mu.RUnlock()
-	if ok {
-		select {
-		case <-s.done:
-			// stale entry, fall through and replace
-		default:
-			return s, nil
-		}
-	}
-
-	b, ok := r.backend(ref.Backend)
 	if !ok {
-		return nil, ErrBackendUnknown
+		return nil
 	}
-	if err := b.Ready(ctx, ref); err != nil {
-		return nil, err
+	select {
+	case <-s.done:
+		return nil
+	default:
+		return s
 	}
-	caps, err := b.Capabilities(ctx, ref)
-	if err != nil {
-		return nil, err
-	}
-	term, err := b.Open(ctx, ref, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	s = newBridgeSession(key, term, caps, r.cfg)
-	r.mu.Lock()
-	r.sessions[key] = s
-	r.mu.Unlock()
-	s.start()
-	return s, nil
 }
 
 // Close removes and closes a session by key.

@@ -65,6 +65,7 @@ type fakeSession struct {
 	rows, cols uint16
 	out        chan backends.OutputChunk
 	closed     bool
+	writeErr   error
 }
 
 func newFakeSession(id string, caps backends.CapabilitySet, rows, cols uint16) *fakeSession {
@@ -76,6 +77,12 @@ func (s *fakeSession) Output() (<-chan backends.OutputChunk, error) {
 	return s.out, nil
 }
 func (s *fakeSession) Write(data []byte) error {
+	s.mu.Lock()
+	writeErr := s.writeErr
+	s.mu.Unlock()
+	if writeErr != nil {
+		return writeErr
+	}
 	// Echo with a recognizable prefix so tests can assert routing.
 	s.out <- backends.OutputChunk{Data: append([]byte("echo:"), data...)}
 	return nil
