@@ -416,6 +416,9 @@ export class Xterm extends Component<Props> {
             terminal.reset();
             terminal.resize(dims.cols, dims.rows);
             overlayAddon.showOverlay('Reconnected', 300);
+            // A reconnect replay can hit the same first-frame repaint issue as
+            // the initial connection; allow the forced refresh again.
+            this.firstOutput = false;
         } else {
             this.opened = true;
         }
