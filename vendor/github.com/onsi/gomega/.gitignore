@@ -5,3 +5,5 @@
 gomega.iml
 TODO
 .vscode
+/.release/
+/bin/
