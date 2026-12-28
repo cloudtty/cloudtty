@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 	"golang.org/x/net/websocket"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -180,6 +181,120 @@ var _ = Describe("CloudShell Backend Path", Ordered, func() {
 		}, 2*time.Minute, 2*time.Second).Should(BeTrue())
 		Eventually(func() bool {
 			err := k8sClient.Get(ctx, types.NamespacedName{Name: svcName, Namespace: testNS}, &corev1.Service{})
+			return apierrors.IsNotFound(err)
+		}, 2*time.Minute, 2*time.Second).Should(BeTrue())
+	})
+
+	It("should wire ClusterIP and Ingress routes to the bridge Pod", func() {
+		By("Creating a ClusterIP-mode CloudShell CR")
+		csName := "test-backend-clusterip"
+		key := types.NamespacedName{Name: csName, Namespace: testNS}
+		podName := "cloudshell-bridge-" + csName
+		cs := &cloudshellv1alpha1.CloudShell{
+			ObjectMeta: metav1.ObjectMeta{Name: csName, Namespace: testNS},
+			Spec: cloudshellv1alpha1.CloudShellSpec{
+				Backend:    &cloudshellv1alpha1.BackendRef{Type: "echo"},
+				ExposeMode: cloudshellv1alpha1.ExposureServiceClusterIP,
+			},
+		}
+		Expect(k8sClient.Create(ctx, cs)).To(Succeed())
+		DeferCleanup(func() {
+			obj := &cloudshellv1alpha1.CloudShell{}
+			if err := k8sClient.Get(ctx, key, obj); err == nil {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+			}
+		})
+
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, cs)).To(Succeed())
+			g.Expect(cs.Status.Phase).To(Equal(cloudshellv1alpha1.PhaseReady))
+			g.Expect(cs.Status.AccessURL).To(Equal(fmt.Sprintf("%s:%d", podName, constants.DefaultServicePort)))
+		}, 3*time.Minute, 2*time.Second).Should(Succeed())
+
+		By("Verifying the Pod-named ClusterIP Service targets the bridge Pod")
+		svc := &corev1.Service{}
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: podName, Namespace: testNS}, svc)).To(Succeed())
+			g.Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+			g.Expect(svc.Spec.Selector).To(HaveKeyWithValue(constants.WorkerNameLabelKey, podName))
+		}, 30*time.Second, 2*time.Second).Should(Succeed())
+
+		cmd, localPort, err := portForwardService(testNS, podName, constants.DefaultServicePort)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		})
+		Eventually(func() int {
+			code, _, err := httpGet(fmt.Sprintf("http://127.0.0.1:%d/healthz", localPort))
+			if err != nil {
+				return 0
+			}
+			return code
+		}, 30*time.Second, 2*time.Second).Should(Equal(200))
+
+		By("Deleting the ClusterIP CR and verifying its Service is removed")
+		Expect(k8sClient.Delete(ctx, cs)).To(Succeed())
+		Eventually(func() bool {
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: podName, Namespace: testNS}, &corev1.Service{})
+			return apierrors.IsNotFound(err)
+		}, 2*time.Minute, 2*time.Second).Should(BeTrue())
+
+		By("Creating an Ingress-mode CloudShell CR")
+		ingName := "test-backend-ingress"
+		ingKey := types.NamespacedName{Name: ingName, Namespace: testNS}
+		ingPodName := "cloudshell-bridge-" + ingName
+		ingCS := &cloudshellv1alpha1.CloudShell{
+			ObjectMeta: metav1.ObjectMeta{Name: ingName, Namespace: testNS},
+			Spec: cloudshellv1alpha1.CloudShellSpec{
+				Backend:    &cloudshellv1alpha1.BackendRef{Type: "echo"},
+				ExposeMode: cloudshellv1alpha1.ExposureIngress,
+				// The legacy Ingress template renders ingressClassName verbatim;
+				// an empty string is rejected by the Kubernetes API server.
+				IngressConfig: &cloudshellv1alpha1.IngressConfig{IngressClassName: "nginx"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, ingCS)).To(Succeed())
+		DeferCleanup(func() {
+			obj := &cloudshellv1alpha1.CloudShell{}
+			if err := k8sClient.Get(ctx, ingKey, obj); err == nil {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+			}
+		})
+
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, ingKey, ingCS)).To(Succeed())
+			g.Expect(ingCS.Status.Phase).To(Equal(cloudshellv1alpha1.PhaseReady))
+			g.Expect(ingCS.Status.AccessURL).To(ContainSubstring(ingName))
+		}, 3*time.Minute, 2*time.Second).Should(Succeed())
+
+		By("Verifying the Pod-named Service and Ingress backend reference")
+		Eventually(func(g Gomega) {
+			backendSvc := &corev1.Service{}
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ingPodName, Namespace: testNS}, backendSvc)).To(Succeed())
+			g.Expect(backendSvc.Spec.Selector).To(HaveKeyWithValue(constants.WorkerNameLabelKey, ingPodName))
+
+			ing := &networkingv1.Ingress{}
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: constants.DefaultIngressName, Namespace: testNS}, ing)).To(Succeed())
+			found := false
+			for _, rule := range ing.Spec.Rules {
+				if rule.HTTP == nil {
+					continue
+				}
+				for _, path := range rule.HTTP.Paths {
+					if path.Backend.Service != nil && path.Backend.Service.Name == ingPodName {
+						found = true
+					}
+				}
+			}
+			g.Expect(found).To(BeTrue(), "Ingress backend should point to the bridge Pod's Service")
+		}, 30*time.Second, 2*time.Second).Should(Succeed())
+
+		By("Deleting the Ingress CR and verifying its Service is removed")
+		Expect(k8sClient.Delete(ctx, ingCS)).To(Succeed())
+		Eventually(func() bool {
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: ingPodName, Namespace: testNS}, &corev1.Service{})
 			return apierrors.IsNotFound(err)
 		}, 2*time.Minute, 2*time.Second).Should(BeTrue())
 	})
