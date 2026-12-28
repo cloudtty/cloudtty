@@ -319,6 +319,49 @@ func TestTakeoverDoesNotDuplicateInFlightChunk(t *testing.T) {
 	}
 }
 
+// failConn fails every WriteFrame to exercise replay failure handling.
+type failConn struct {
+	*syncConn
+}
+
+func (c *failConn) WriteFrame([]byte) error { return errors.New("write failed") }
+
+// TestAttachReplayFailureKeepsOfflineData verifies that a client failing during
+// replay is not published and does not drain the offline buffer.
+func TestAttachReplayFailureKeepsOfflineData(t *testing.T) {
+	s, term := newTestSession(t, time.Minute)
+	term.emit([]byte("OFFLINE"))
+	deadline := time.Now().Add(time.Second)
+	for s.buf.Len() < len("OFFLINE") && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s.buf.Len() != len("OFFLINE") {
+		t.Fatalf("offline buffer = %d bytes, want %d", s.buf.Len(), len("OFFLINE"))
+	}
+
+	if err := s.attach(&failConn{newSyncConn()}); err == nil {
+		t.Fatal("attach succeeded despite replay write failure")
+	}
+	if s.client != nil {
+		t.Fatal("broken client was published as active")
+	}
+	if data, _ := s.buf.Peek(); string(data) != "OFFLINE" {
+		t.Fatalf("offline data lost on failed replay: %q", data)
+	}
+
+	good := newSyncConn()
+	if err := s.attach(good); err != nil {
+		t.Fatal(err)
+	}
+	if got := good.output(); got != "OFFLINE" {
+		t.Fatalf("replayed output = %q, want OFFLINE", got)
+	}
+	if s.buf.Len() != 0 {
+		t.Fatalf("offline buffer not drained after successful replay: %d", s.buf.Len())
+	}
+	s.endWith(backends.EndEvent{Kind: backends.EndEventExited})
+}
+
 // TestGraceExpiryVsReconnect hammers the boundary between grace expiry and a
 // reconnecting browser. A successful attach must never be killed by the timer
 // that was already firing when it attached.

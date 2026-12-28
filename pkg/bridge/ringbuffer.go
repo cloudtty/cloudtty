@@ -91,21 +91,29 @@ func (r *ringBuffer) Drain() (data []byte, truncated bool) {
 	return out, truncated
 }
 
-// Snapshot returns a copy of all buffered bytes in order WITHOUT clearing
-// the buffer or the truncated flag. It is used to replay recent output on a
-// takeover attach, where the offline buffer is empty but the newly attached
-// browser still needs to see the prompt and the last screen of output.
-func (r *ringBuffer) Snapshot() []byte {
+// Peek returns a copy of all buffered bytes in order and the truncated flag
+// WITHOUT clearing the buffer. It lets attach replay offline data before
+// committing Drain, so a failed write does not lose that data.
+func (r *ringBuffer) Peek() (data []byte, truncated bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.size == 0 {
-		return nil
+		return nil, r.truncated
 	}
 	out := make([]byte, r.size)
 	for i := 0; i < r.size; i++ {
 		out[i] = r.buf[(r.head+i)%r.limit]
 	}
-	return out
+	return out, r.truncated
+}
+
+// Snapshot returns a copy of all buffered bytes in order WITHOUT clearing
+// the buffer or the truncated flag. It is used to replay recent output on a
+// takeover attach, where the offline buffer is empty but the newly attached
+// browser still needs to see the prompt and the last screen of output.
+func (r *ringBuffer) Snapshot() []byte {
+	data, _ := r.Peek()
+	return data
 }
 
 // Truncated reports whether bytes were dropped since the last Drain.

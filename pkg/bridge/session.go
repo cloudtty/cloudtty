@@ -164,19 +164,31 @@ func (s *bridgeSession) attach(client browserConn) error {
 	// Replay before publishing s.client, under the same lock the pump uses:
 	// history (offline buffer or rolling snapshot) must reach the new browser
 	// before any live output, otherwise the two can interleave out of order.
-	if data, truncated := s.buf.Drain(); len(data) > 0 || truncated {
+	// Peek the offline buffer and drain only after every replay frame succeeds:
+	// a failed write must leave the data for the next browser to replay.
+	if data, truncated := s.buf.Peek(); len(data) > 0 || truncated {
 		if truncated {
-			_ = client.WriteFrame(EncodeOutput([]byte("\r\n[output truncated while disconnected]\r\n")))
+			if err := client.WriteFrame(EncodeOutput([]byte("\r\n[output truncated while disconnected]\r\n"))); err != nil {
+				s.mu.Unlock()
+				return err
+			}
 		}
 		if len(data) > 0 {
-			_ = client.WriteFrame(EncodeOutput(data))
+			if err := client.WriteFrame(EncodeOutput(data)); err != nil {
+				s.mu.Unlock()
+				return err
+			}
 		}
+		s.buf.Drain()
 	} else if recent := s.recent.Snapshot(); len(recent) > 0 {
 		// Takeover (or first attach) with an empty offline buffer: replay the
 		// rolling snapshot so the new browser is not left with a blank screen.
 		// envd's Connect does not replay history, so without this the freshly
 		// attached client sees only capabilities and no prompt until it types.
-		_ = client.WriteFrame(EncodeOutput(recent))
+		if err := client.WriteFrame(EncodeOutput(recent)); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 	}
 
 	s.client = client
@@ -185,11 +197,8 @@ func (s *bridgeSession) attach(client browserConn) error {
 		s.grace = nil
 		s.graceGen++
 	}
-	// Flush anything buffered while we were replaying, still under the lock so
-	// its frames follow the replay and precede the pump's live frames.
-	if data, _ := s.buf.Drain(); len(data) > 0 {
-		_ = client.WriteFrame(EncodeOutput(data))
-	}
+	// s.mu is held across the replay, so the pump cannot produce new live
+	// frames or offline bytes until s.client is published above.
 	s.mu.Unlock()
 
 	if old != nil && old != client {
