@@ -39,7 +39,11 @@ type Registry struct {
 	mu       sync.RWMutex
 	backends map[string]backends.SandboxBackend
 	sessions map[string]*bridgeSession
-	cfg      Config
+	// closing records a monotonically increasing epoch per key incremented by
+	// Close. An in-flight GetOrOpen checks its epoch before publishing a new
+	// session so Close cannot be followed by a resurrected session.
+	closing map[string]uint64
+	cfg     Config
 	// opening deduplicates concurrent GetOrOpen calls for the same key so two
 	// browsers arriving together never open two backend sessions and overwrite
 	// each other in sessions (leaking the first one's PTY and pump).
@@ -50,6 +54,7 @@ func NewRegistry(cfg Config) *Registry {
 	return &Registry{
 		backends: make(map[string]backends.SandboxBackend),
 		sessions: make(map[string]*bridgeSession),
+		closing:  make(map[string]uint64),
 		cfg:      cfg.withDefaults(),
 	}
 }
@@ -87,6 +92,9 @@ func (r *Registry) GetOrOpen(ctx context.Context, key string, ref backends.Sandb
 	}
 
 	v, err, _ := r.opening.Do(key, func() (interface{}, error) {
+		r.mu.RLock()
+		epoch := r.closing[key]
+		r.mu.RUnlock()
 		// Another caller may have finished opening while we waited for the
 		// singleflight slot.
 		if s := r.liveSession(key); s != nil {
@@ -111,7 +119,13 @@ func (r *Registry) GetOrOpen(ctx context.Context, key string, ref backends.Sandb
 
 		s := newBridgeSession(key, term, caps, r.cfg)
 		r.mu.Lock()
+		if r.closing[key] != epoch {
+			r.mu.Unlock()
+			_ = term.Close()
+			return nil, ErrSessionClosed
+		}
 		r.sessions[key] = s
+		delete(r.closing, key)
 		r.mu.Unlock()
 		s.start()
 		return s, nil
@@ -142,9 +156,8 @@ func (r *Registry) liveSession(key string) *bridgeSession {
 func (r *Registry) Close(ctx context.Context, key string) error {
 	r.mu.Lock()
 	s, ok := r.sessions[key]
-	if ok {
-		delete(r.sessions, key)
-	}
+	delete(r.sessions, key)
+	r.closing[key]++
 	r.mu.Unlock()
 	if !ok {
 		return nil

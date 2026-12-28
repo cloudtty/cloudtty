@@ -154,6 +154,55 @@ func TestGetOrOpenConcurrent(t *testing.T) {
 	}
 }
 
+// gatedOpenBackend holds Open until release is closed, widening the window for
+// Close to happen while a session is still being opened.
+type gatedOpenBackend struct {
+	*fakeBackend
+	opened  chan backends.TerminalSession
+	release chan struct{}
+}
+
+func (b *gatedOpenBackend) Open(ctx context.Context, ref backends.SandboxRef, opts backends.OpenOptions) (backends.TerminalSession, error) {
+	term, err := b.fakeBackend.Open(ctx, ref, opts)
+	if err != nil {
+		return nil, err
+	}
+	b.opened <- term
+	<-b.release
+	return term, nil
+}
+
+// TestCloseDuringOpenDoesNotResurrectSession verifies that a Close arriving
+// while b.Open is in flight prevents the opened session from being published.
+func TestCloseDuringOpenDoesNotResurrectSession(t *testing.T) {
+	fb := newFakeBackend(backends.CapabilitySet{PTY: true, Resize: true})
+	r := NewRegistry(Config{GracePeriod: time.Minute})
+	b := &gatedOpenBackend{fakeBackend: fb, opened: make(chan backends.TerminalSession, 1), release: make(chan struct{})}
+	r.Register("fake", b)
+	ref := backends.SandboxRef{Backend: "fake"}
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := r.GetOrOpen(context.Background(), "key", ref, backends.OpenOptions{})
+		errCh <- err
+	}()
+
+	term := <-b.opened
+	if err := r.Close(context.Background(), "key"); err != nil {
+		t.Fatal(err)
+	}
+	close(b.release)
+	if err := <-errCh; err != ErrSessionClosed {
+		t.Fatalf("GetOrOpen error = %v, want ErrSessionClosed", err)
+	}
+	if s := r.liveSession("key"); s != nil {
+		t.Fatal("session was resurrected in registry after Close")
+	}
+	if !term.(*fakeSession).closed {
+		t.Fatal("backend terminal session was not closed")
+	}
+}
+
 // TestAttachReplaysBeforeLiveOutput verifies history is delivered before any
 // live frame even when the backend keeps emitting during takeover.
 func TestAttachReplaysBeforeLiveOutput(t *testing.T) {
