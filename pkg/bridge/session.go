@@ -1,5 +1,7 @@
 /*
-Copyright 2022.
+Copyright The CloudTTY Authors.
+
+SPDX-License-Identifier: Apache-2.0
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -49,12 +51,11 @@ type browserConn interface {
 type bridgeSession struct {
 	mu sync.Mutex
 
-	id      string
-	backend backends.SandboxBackend
-	term    backends.TerminalSession
-	cfg     Config
-	buf     *ringBuffer
-	recent  *ringBuffer // rolling snapshot of the most recent output, always written
+	id     string
+	term   backends.TerminalSession
+	cfg    Config
+	buf    *ringBuffer
+	recent *ringBuffer // rolling snapshot of the most recent output, always written
 
 	client    browserConn // nil when no browser attached
 	grace     *time.Timer

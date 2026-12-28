@@ -1,5 +1,7 @@
 /*
-Copyright 2022.
+Copyright The CloudTTY Authors.
+
+SPDX-License-Identifier: Apache-2.0
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -26,8 +28,8 @@ import (
 // that ttyd serves, embedded so a bridge Pod only needs its own binary.
 // Regenerate it from html/src with (node 18.16.0):
 //
-//   cd html && yarn install --frozen-lockfile && yarn inline
-//   cp html/dist/inline.html pkg/bridge/web/index.html
+//	cd html && yarn install --frozen-lockfile && yarn inline
+//	cp html/dist/inline.html pkg/bridge/web/index.html
 //
 // .github/workflows/check-bridge-frontend.yaml verifies this file stays in
 // sync with the frontend sources.

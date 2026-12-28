@@ -1,5 +1,7 @@
 /*
-Copyright 2022.
+Copyright The CloudTTY Authors.
+
+SPDX-License-Identifier: Apache-2.0
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -24,6 +26,7 @@ import (
 	"time"
 
 	"github.com/cloudtty/cloudtty/pkg/backends"
+
 	"golang.org/x/net/websocket"
 )
 
