@@ -2,9 +2,12 @@ package build
 
 import (
 	"fmt"
+	"os"
+	"path"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -27,22 +30,27 @@ func BuildBuildCommand() command.Command {
 			var errors []error
 			cliConfig, goFlagsConfig, errors = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
 			command.AbortIfErrors("Ginkgo detected configuration issues:", errors)
-
 			buildSpecs(args, cliConfig, goFlagsConfig)
 		},
 	}
 }
 
 func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) {
-	suites := internal.FindSuites(args, cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
+	internal.VerifyPackagePathsExist(args)
+	suites := internal.FindSuites(args, cliConfig, internal.NewBuildConstraintFilter(goFlagsConfig.Tags), false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")
 	}
 
+	interruptHandler := interrupt_handler.NewInterruptHandler(nil)
+	defer interruptHandler.Stop()
+	internal.AnnounceInterrupts(interruptHandler)
+	internal.EndBySignalOnceInterrupted(interruptHandler)
 	internal.VerifyCLIAndFrameworkVersion(suites)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
-	opc.StartCompiling(suites, goFlagsConfig)
+	opc.StopOnClose(interrupted(interruptHandler))
+	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
 
 	for {
 		suiteIdx, suite := opc.Next()
@@ -53,11 +61,32 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 		if suite.State.Is(internal.TestSuiteStateFailedToCompile) {
 			fmt.Println(suite.CompilationError.Error())
 		} else {
-			fmt.Printf("Compiled %s.test\n", suite.PackageName)
+			var testBinPath string
+			if len(goFlagsConfig.O) != 0 {
+				if stat, err := os.Stat(goFlagsConfig.O); err == nil && stat.IsDir() {
+					testBinPath = goFlagsConfig.O + "/" + suite.PackageName + ".test"
+				} else {
+					testBinPath = goFlagsConfig.O
+				}
+			}
+			if len(testBinPath) == 0 {
+				testBinPath = path.Join(suite.Path, suite.PackageName+".test")
+			}
+			fmt.Printf("Compiled %s\n", testBinPath)
 		}
 	}
 
 	if suites.CountWithState(internal.TestSuiteStateFailedToCompile) > 0 {
 		command.AbortWith("Failed to compile all tests")
 	}
+}
+
+func interrupted(handler *interrupt_handler.InterruptHandler) <-chan any {
+	status := handler.Status()
+	if !status.Interrupted() {
+		return status.Channel
+	}
+	closed := make(chan any)
+	close(closed)
+	return closed
 }

@@ -35,7 +35,7 @@ func (client *rpcClient) Close() error {
 	return client.client.Close()
 }
 
-func (client *rpcClient) poll(method string, data interface{}) error {
+func (client *rpcClient) poll(method string, data any) error {
 	for {
 		err := client.client.Call(method, voidSender, data)
 		if err == nil {
@@ -46,16 +46,19 @@ func (client *rpcClient) poll(method string, data interface{}) error {
 			time.Sleep(POLLING_INTERVAL)
 		case ErrorGone.Error():
 			return ErrorGone
-		case ErrorFailed.Error():
-			return ErrorFailed
 		default:
 			return err
 		}
 	}
 }
 
-func (client *rpcClient) PostSuiteWillBegin(report types.Report) error {
-	return client.client.Call("Server.SpecSuiteWillBegin", report, voidReceiver)
+func (client *rpcClient) PostSuiteWillBegin(report types.Report, specIdentities []string) error {
+	return client.client.Call("Server.SpecSuiteWillBegin", SuiteWillBeginMessage{Report: report, SpecIdentities: specIdentities}, voidReceiver)
+}
+
+// Go writes the request to the socket before returning and the reply is discarded, so the spec never waits on the server
+func (client *rpcClient) PostSpecWillRun(msg SpecWillRun) {
+	client.client.Go("Server.SpecWillRun", msg, &Void{}, nil)
 }
 
 func (client *rpcClient) PostDidRun(report types.SpecReport) error {
@@ -113,15 +116,15 @@ func (client *rpcClient) BlockUntilNonprimaryProcsHaveFinished() error {
 func (client *rpcClient) BlockUntilAggregatedNonprimaryProcsReport() (types.Report, error) {
 	var report types.Report
 	err := client.poll("Server.AggregatedNonprimaryProcsReport", &report)
-	if err == ErrorGone {
-		return types.Report{}, types.GinkgoErrors.AggregatedReportUnavailableDueToNodeDisappearing()
-	}
 	return report, err
 }
 
 func (client *rpcClient) FetchNextCounter() (int, error) {
 	var counter int
 	err := client.client.Call("Server.Counter", voidSender, &counter)
+	if err != nil && err.Error() == ErrorTreeMismatch.Error() {
+		err = ErrorTreeMismatch
+	}
 	return counter, err
 }
 
