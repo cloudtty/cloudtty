@@ -305,6 +305,47 @@ func TestGraceExpiryVsReconnect(t *testing.T) {
 	}
 }
 
+// TestStaleGraceCallbackDoesNotEndNewGrace simulates a grace callback that was
+// already running (blocked on s.mu) when Stop() was called, followed by a
+// reconnect and a second disconnect starting a new grace period. The stale
+// callback must not end the session.
+func TestStaleGraceCallbackDoesNotEndNewGrace(t *testing.T) {
+	s, _ := newTestSession(t, time.Minute)
+	c1 := newSyncConn()
+	if err := s.attach(c1); err != nil {
+		t.Fatal(err)
+	}
+	s.detach(c1)
+	gen1 := s.graceGen
+	if s.grace == nil {
+		t.Fatal("first detach did not start a grace timer")
+	}
+
+	c2 := newSyncConn()
+	if err := s.attach(c2); err != nil {
+		t.Fatal(err)
+	}
+	s.detach(c2)
+	gen2 := s.graceGen
+	if s.grace == nil || gen2 == gen1 {
+		t.Fatal("second detach did not start a new grace timer")
+	}
+
+	s.graceExpired(gen1)
+	select {
+	case <-s.done:
+		t.Fatal("stale grace callback ended the session")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	s.graceExpired(gen2)
+	select {
+	case <-s.done:
+	default:
+		t.Fatal("current grace callback did not end the session")
+	}
+}
+
 // TestEndWithClosesBrowserConn verifies ending a session while a browser is
 // attached closes the WS connection instead of leaving it hanging.
 func TestEndWithClosesBrowserConn(t *testing.T) {

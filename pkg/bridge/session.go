@@ -58,6 +58,7 @@ type bridgeSession struct {
 
 	client    browserConn // nil when no browser attached
 	grace     *time.Timer
+	graceGen  uint64 // generation of the active grace timer
 	closeOnce sync.Once
 	done      chan struct{}
 
@@ -182,6 +183,7 @@ func (s *bridgeSession) attach(client browserConn) error {
 	if s.grace != nil {
 		s.grace.Stop()
 		s.grace = nil
+		s.graceGen++
 	}
 	// Flush anything buffered while we were replaying, still under the lock so
 	// its frames follow the replay and precede the pump's live frames.
@@ -206,23 +208,31 @@ func (s *bridgeSession) detach(client browserConn) {
 		return
 	}
 	s.client = nil
+	s.graceGen++
+	gen := s.graceGen
 	if s.grace != nil {
 		s.grace.Stop()
 	}
-	s.grace = time.AfterFunc(s.cfg.GracePeriod, func() {
-		s.mu.Lock()
-		if s.client != nil {
-			s.mu.Unlock()
-			return
-		}
-		// Finish the transition while still holding s.mu: unlocking before
-		// endWith would let a reconnecting attach succeed and then get killed
-		// by this timer callback.
-		client, ended := s.endWithLocked()
-		s.mu.Unlock()
-		s.finishEnd(client, ended)
-	})
+	s.grace = time.AfterFunc(s.cfg.GracePeriod, func() { s.graceExpired(gen) })
 	s.mu.Unlock()
+}
+
+// graceExpired ends the session only if gen is still the active grace
+// generation. A callback that already started before Stop() can still run after
+// a reconnect and a subsequent detach; the generation check prevents it from
+// killing the newer grace period.
+func (s *bridgeSession) graceExpired(gen uint64) {
+	s.mu.Lock()
+	if s.client != nil || s.grace == nil || s.graceGen != gen {
+		s.mu.Unlock()
+		return
+	}
+	// Finish the transition while still holding s.mu: unlocking before
+	// endWith would let a reconnecting attach succeed and then get killed
+	// by this timer callback.
+	client, ended := s.endWithLocked()
+	s.mu.Unlock()
+	s.finishEnd(client, ended)
 }
 
 // Write sends raw terminal bytes from the browser to the backend.
@@ -251,6 +261,7 @@ func (s *bridgeSession) endWithLocked() (browserConn, bool) {
 		if s.grace != nil {
 			s.grace.Stop()
 			s.grace = nil
+			s.graceGen++
 		}
 		close(s.done)
 	})
