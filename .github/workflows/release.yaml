@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New version, e.g. 0.9.0 (leading v is optional)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Bump version, tag and release
+    runs-on: ubuntu-latest
+    env:
+      # Prefer RELEASE_TOKEN (a PAT); fall back to GITHUB_TOKEN.
+      # Note: commits/tags pushed with GITHUB_TOKEN do not trigger
+      # subsequent workflows (image build and chart release) due to
+      # GitHub's recursion prevention, so RELEASE_TOKEN is required
+      # for a fully automated release.
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Validate input and read current version
+        id: version
+        run: |
+          NEW="${{ inputs.version }}"
+          NEW="${NEW#v}"
+          if ! [[ "$NEW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid version '$NEW', expected x.y.z (e.g. 0.9.0)"
+            exit 1
+          fi
+          OLD=$(awk '/^version: / {print $2; exit}' charts/cloudtty/Chart.yaml)
+          if [ "$OLD" = "$NEW" ]; then
+            echo "::error::New version is identical to the current version ($OLD)"
+            exit 1
+          fi
+          echo "old=$OLD" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+
+      - name: Bump version in all release files
+        run: |
+          OLD="${{ steps.version.outputs.old }}"
+          NEW="${{ steps.version.outputs.new }}"
+          OLD_ESC=$(printf '%s' "$OLD" | sed 's/\./\\./g')
+          FILES=(
+            charts/cloudtty/Chart.yaml
+            charts/cloudtty/values.yaml
+            charts/cloudtty/readme.md
+            docker/Dockerfile.example
+            pkg/constants/constants.go
+          )
+          sed -i "s/${OLD_ESC}/${NEW}/g" "${FILES[@]}"
+          if grep -n "$OLD_ESC" "${FILES[@]}"; then
+            echo "::error::Old version string still present after replacement"
+            exit 1
+          fi
+          git --no-pager diff
+
+      - name: Commit and push version bump
+        run: |
+          NEW="${{ steps.version.outputs.new }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: bump version to v${NEW}"
+          git push origin HEAD:main
+
+      - name: Create and push tag
+        run: |
+          NEW="${{ steps.version.outputs.new }}"
+          git tag -a "v${NEW}" -m "Release v${NEW}"
+          git push origin "v${NEW}"
