@@ -22,6 +22,22 @@ limitations under the License.
 // How that endpoint is reached (direct host_port or via cube-proxy) and how
 // identity is carried are deployment concerns injected as config, not coded
 // into the adapter.
+//
+// Protocol references:
+//   - Connect protocol (envelope framing, JSON mapping, error trailers):
+//     https://connectrpc.com/docs/protocol/
+//   - E2B-compatible PTY semantics (create / sendInput / resize / connect / kill):
+//     https://docs.e2b.dev/sandbox/pty
+//   - CubeSandbox templates (envd preinstalled, health port 49983):
+//     https://cubesandbox.com/guide/templates
+//
+// envd's process.Process protobuf definitions are not published as a versioned
+// Go module, so this package implements the minimal Connect JSON transport
+// with the standard library instead of generated protobuf stubs: only six
+// methods are used, and per-request Host routing plus cube-proxy traffic
+// token headers are deployment-specific. Cube-proxy conventions (Host format,
+// traffic token header names, signal restrictions) are verified by the tests
+// in this package (host_test.go, token_test.go, fake_envd_test.go).
 package cubesandbox
 
 import (

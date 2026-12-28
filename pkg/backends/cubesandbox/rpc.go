@@ -39,14 +39,19 @@ const (
 	methodList   = "List"
 )
 
-// Connect-RPC over HTTP has two wire formats that must never be mixed:
+// Connect-RPC over HTTP has two wire formats that must never be mixed
+// (https://connectrpc.com/docs/protocol/, "Streaming RPCs"):
 //   - unary methods (SendInput / Update / SendSignal / List): Content-Type
 //     application/json, body is one bare JSON object.
 //   - server-streaming methods (Start / Connect): Content-Type
 //     application/connect+json with Connect-Protocol-Version: 1, request body
-//     is one enveloped frame (1 flag byte + 4-byte big-endian length + JSON),
-//     response is a continuous sequence of enveloped frames.
+//     is one enveloped frame, response is a continuous sequence of enveloped
+//     frames. The envelope is:
 //
+//	Enveloped-Message = Envelope-Flags(1) Message-Length(4, big-endian uint32) Message(JSON)
+//
+// Flags bit 0 marks compression and bit 1 marks an EndStreamResponse trailer;
+// request frames use 0, while errorTrailer handles flag 2 responses.
 // No protobuf dependency: the JSON mapping is enough for process.Process.
 
 // envelope wraps a JSON object as one Connect streaming request frame.
@@ -69,7 +74,10 @@ func parseFrames(buf []byte) (frames [][]byte, rest []byte) {
 	off := 0
 	for off+5 <= len(buf) {
 		n := int(binary.BigEndian.Uint32(buf[off+1 : off+5]))
-		if n > 16<<20 { // corrupt / hostile length: stop, do not allocate
+		// The Connect spec allows a 4-byte length (up to 4 GiB); 16 MiB is a
+		// local defensive cap against a corrupted length or misaligned frame:
+		// stop parsing and return the unconsumed tail without allocating.
+		if n > 16<<20 {
 			return frames, buf[off:]
 		}
 		if off+5+n > len(buf) {
@@ -144,9 +152,12 @@ func newClient(h *http.Client) *client {
 }
 
 // applyRequestHeaders sets the optional cube-proxy traffic token and routing
-// Host. cube-proxy's Restrict Public Access gate checks traffic tokens, not
+// Host. cube-proxy routes by "Host: <port>-<sandboxID>.cube-proxy" and its
+// Restrict Public Access gate checks traffic tokens in
+// e2b-traffic-access-token or cube-traffic-access-token, not
 // Authorization: Bearer. req.Host must be used (not Header.Set("Host")): Go's
 // http.Client ignores a Host header set via Header and sends the URL host.
+// See host_test.go and token_test.go for the verified request shapes.
 func (c *client) applyRequestHeaders(req *http.Request, token, host string) {
 	if token != "" {
 		// E2B-compatible header first; cube-proxy also accepts its native
@@ -272,8 +283,8 @@ type processEvent struct {
 	} `json:"event,omitempty"`
 }
 
-// processEnd carries the exit status. envd's exact shape may vary by version;
-// ExitCode is optional per the contract, so nil code is acceptable.
+// processEnd carries the exit status. envd's exact JSON shape varies by
+// version (exitCode vs code); both are optional, so a nil code is acceptable.
 type processEnd struct {
 	ExitCode *int `json:"exitCode,omitempty"`
 	Code     *int `json:"code,omitempty"`
@@ -306,8 +317,9 @@ func eventPTY(ev processEvent) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(encoded)
 }
 
-// errorTrailer reports a Connect error trailer frame ("error" key). Normal
-// event frames return nil.
+// errorTrailer reports a Connect EndStreamResponse trailer frame (https://connectrpc.com/docs/protocol/):
+// the spec marks those with flags bit 1, and this minimal reader identifies
+// them by the "error" JSON key. Normal event frames return nil.
 func errorTrailer(frame []byte) error {
 	var t struct {
 		Error *struct {

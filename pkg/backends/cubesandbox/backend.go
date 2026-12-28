@@ -57,7 +57,9 @@ func (b *Backend) Ready(ctx context.Context, ref backends.SandboxRef) error {
 // helper resources inside the sandbox. INT is absent from the out-of-band
 // signal list because envd's SendSignal only accepts TERM/KILL; Ctrl-C still
 // works through the PTY ^C character when the shell reinstalls its SIGINT
-// handler (use an interactive shell such as /bin/bash).
+// handler (use an interactive shell such as /bin/bash). The TERM/KILL-only
+// signal set matches E2B's PTY API (https://docs.e2b.dev/sandbox/pty) and was
+// verified against envd's SendSignal in fake_envd_test.go.
 func (b *Backend) Capabilities(context.Context, backends.SandboxRef) (backends.CapabilitySet, error) {
 	return backends.CapabilitySet{
 		PTY:     true,
