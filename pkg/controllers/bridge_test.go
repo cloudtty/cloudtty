@@ -242,3 +242,50 @@ func TestBridgePodByteStable(t *testing.T) {
 		t.Fatalf("desiredBridgePod is not deterministic:\n%s\n%s", aJSON, bJSON)
 	}
 }
+
+func TestDesiredBridgeService(t *testing.T) {
+	cs := backendCloudShell()
+	c := &Controller{Scheme: gclient.NewSchema()}
+
+	svc, err := c.desiredBridgeService(cs)
+	if err != nil {
+		t.Fatalf("desiredBridgeService: %v", err)
+	}
+	if svc.Name != bridgePodName(cs) {
+		t.Fatalf("service name = %q, want %q", svc.Name, bridgePodName(cs))
+	}
+	if svc.Namespace != cs.Namespace {
+		t.Fatalf("service namespace = %q, want %q", svc.Namespace, cs.Namespace)
+	}
+	if svc.Spec.Type != corev1.ServiceTypeClusterIP {
+		t.Fatalf("service type = %q, want ClusterIP", svc.Spec.Type)
+	}
+	if got := svc.Spec.Selector[constants.WorkerNameLabelKey]; got != bridgePodName(cs) {
+		t.Fatalf("selector %s = %q, want %q", constants.WorkerNameLabelKey, got, bridgePodName(cs))
+	}
+	if len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Port != constants.DefaultServicePort {
+		t.Fatalf("unexpected service ports: %+v", svc.Spec.Ports)
+	}
+	if !metav1.IsControlledBy(svc, cs) {
+		t.Fatal("bridge service must be owned by the CloudShell CR")
+	}
+}
+
+func TestNeedsBridgeService(t *testing.T) {
+	cases := []struct {
+		mode cloudshellv1alpha1.ExposureMode
+		want bool
+	}{
+		{"", false},
+		{cloudshellv1alpha1.ExposureServiceNodePort, false},
+		{cloudshellv1alpha1.ExposureServiceClusterIP, true},
+		{cloudshellv1alpha1.ExposureIngress, true},
+		{cloudshellv1alpha1.ExposureVirtualService, true},
+		{cloudshellv1alpha1.ExposureGatewayAPI, true},
+	}
+	for _, tc := range cases {
+		if got := needsBridgeService(tc.mode); got != tc.want {
+			t.Errorf("needsBridgeService(%q) = %v, want %v", tc.mode, got, tc.want)
+		}
+	}
+}

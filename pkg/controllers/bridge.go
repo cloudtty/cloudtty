@@ -30,11 +30,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/klog/v2"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
 	"github.com/cloudtty/cloudtty/pkg/constants"
+	"github.com/cloudtty/cloudtty/pkg/manifests"
+	"github.com/cloudtty/cloudtty/pkg/utils"
 )
 
 const (
@@ -77,7 +80,7 @@ var bridgeDefaultEnvKeys = []string{
 	"BRIDGE_PONG_TIMEOUT",
 	// Default shell for CubeSandbox sessions. /bin/bash reinstalls the SIGINT
 	// handler at startup so Ctrl-C works; the adapter's /bin/sh fallback does
-	// not. A CR's spec.session.shell still overrides this.
+	// not. A CR's spec.backend.config.shell still overrides this.
 	"CUBESANDBOX_SHELL",
 }
 
@@ -115,6 +118,26 @@ func isBackendPath(cs *cloudshellv1alpha1.CloudShell) bool {
 // maps to exactly one bridge Pod, recreated if deleted.
 func bridgePodName(cs *cloudshellv1alpha1.CloudShell) string {
 	return fmt.Sprintf("cloudshell-bridge-%s", cs.Name)
+}
+
+// bridgeServiceName matches the workerPool convention: a ClusterIP Service
+// named after the Pod. Legacy Ingress / VirtualService / GatewayAPI routes
+// target that Service name, so the bridge path creates one too.
+func bridgeServiceName(cs *cloudshellv1alpha1.CloudShell) string {
+	return bridgePodName(cs)
+}
+
+// needsBridgeService reports whether an expose mode relies on the per-Pod
+// ClusterIP Service that workerPool creates on the legacy path. NodePort (and
+// the default empty mode) instead creates its own "cloudshell-<name>" Service
+// inside CreateRouteRule.
+func needsBridgeService(mode cloudshellv1alpha1.ExposureMode) bool {
+	switch mode {
+	case "", cloudshellv1alpha1.ExposureServiceNodePort:
+		return false
+	default:
+		return true
+	}
 }
 
 // bridgeAllowedType validates backend.type against the controller's registry.
@@ -227,6 +250,48 @@ func (c *Controller) ensureBridgePod(ctx context.Context, cs *cloudshellv1alpha1
 	return pod, nil
 }
 
+// desiredBridgeService builds the ClusterIP Service that backs Ingress,
+// VirtualService, GatewayAPI and ClusterIP exposure modes. It mirrors the
+// Service created by workerPool.CreateServiceFor on the legacy path so the
+// existing route functions can be reused unchanged.
+func (c *Controller) desiredBridgeService(cs *cloudshellv1alpha1.CloudShell) (*corev1.Service, error) {
+	serviceBytes, err := utils.ParseTemplate(manifests.ServiceTmplV1, struct {
+		Name      string
+		Namespace string
+		Worker    string
+		Type      string
+	}{
+		Name:      bridgeServiceName(cs),
+		Namespace: cs.Namespace,
+		Worker:    bridgePodName(cs),
+		Type:      string(corev1.ServiceTypeClusterIP),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("parse bridge service manifest: %w", err)
+	}
+
+	obj, _, err := scheme.Codecs.UniversalDeserializer().Decode(serviceBytes, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("decode bridge service manifest: %w", err)
+	}
+	svc := obj.(*corev1.Service)
+	svc.SetLabels(map[string]string{constants.WorkerOwnerLabelKey: cs.Name})
+	if err := ctrlutil.SetControllerReference(cs, svc, c.Scheme); err != nil {
+		return nil, fmt.Errorf("set owner reference on bridge service: %w", err)
+	}
+	return svc, nil
+}
+
+// ensureBridgeService creates or updates the ClusterIP Service for the bridge
+// Pod. Called only for expose modes that need a Pod-named Service.
+func (c *Controller) ensureBridgeService(cs *cloudshellv1alpha1.CloudShell) (*corev1.Service, error) {
+	svc, err := c.desiredBridgeService(cs)
+	if err != nil {
+		return nil, err
+	}
+	return svc, utils.CreateOrUpdateService(c.Client, svc)
+}
+
 // setBridgeCondition records a display-only condition on the CloudShell.
 func (c *Controller) setBridgeCondition(ctx context.Context, cs *cloudshellv1alpha1.CloudShell, status metav1.ConditionStatus, reason, message string) {
 	meta.SetStatusCondition(&cs.Status.Conditions, metav1.Condition{
@@ -270,14 +335,35 @@ func (c *Controller) syncBridge(ctx context.Context, cs *cloudshellv1alpha1.Clou
 		return nil, fmt.Errorf("failed to ensure bridge pod: %w", err)
 	}
 
-	// Reuse the exact same route logic as the legacy path. The bridge Pod
-	// carries the same selector label and port, so Service/Ingress/GatewayAPI
-	// resources are wired identically and accessURL stays stable.
+	// CreateRouteRule reuses the legacy route plumbing. NodePort builds its own
+	// "cloudshell-<name>" Service selecting the bridge Pod; all other modes
+	// target a Service named after the Pod, which workerPool provides on the
+	// legacy path. Provide the equivalent here.
+	var bridgeSvc *corev1.Service
+	if needsBridgeService(cs.Spec.ExposeMode) {
+		bridgeSvc, err = c.ensureBridgeService(cs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to ensure bridge service: %w", err)
+		}
+	}
+
 	url, err := c.CreateRouteRule(ctx, cs, pod)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create route for bridge: %w", err)
 	}
+	if url == "" && cs.Spec.ExposeMode == cloudshellv1alpha1.ExposureServiceClusterIP && bridgeSvc != nil {
+		url = fmt.Sprintf("%s:%d", bridgeSvc.Name, constants.DefaultServicePort)
+	}
 	cs.Status.AccessURL = url
+
+	// Gateway API controllers publish HTTPRoute status asynchronously; keep
+	// reconciling until the route is accepted and its backend resolved.
+	if cs.Spec.ExposeMode == cloudshellv1alpha1.ExposureGatewayAPI && url == "" && gatewayRouteIsPending(cs) {
+		requeue := gatewayAPIRouteRequeuePeriod
+		if t == nil || requeue < *t {
+			t = &requeue
+		}
+	}
 
 	c.setBridgeCondition(ctx, cs, metav1.ConditionTrue, "BridgeReady", "bridge pod is present")
 
@@ -301,6 +387,19 @@ func (c *Controller) removeBridge(ctx context.Context, cs *cloudshellv1alpha1.Cl
 	if err := c.Get(ctx, key, pod); err == nil {
 		if err := c.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("failed to delete bridge pod: %w", err)
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return err
+	}
+
+	// Delete the Pod-named ClusterIP Service explicitly: with cleanup=false the
+	// CR stays behind after TTL expiry, so ownerReference GC alone cannot
+	// remove it. NotFound is fine for NodePort (which uses cloudshell-<name>).
+	svc := &corev1.Service{}
+	svcKey := types.NamespacedName{Namespace: cs.Namespace, Name: bridgeServiceName(cs)}
+	if err := c.Get(ctx, svcKey, svc); err == nil {
+		if err := c.Delete(ctx, svc); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete bridge service: %w", err)
 		}
 	} else if !apierrors.IsNotFound(err) {
 		return err
