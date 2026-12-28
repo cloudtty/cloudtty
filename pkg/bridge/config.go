@@ -34,6 +34,11 @@ type Config struct {
 	// to probe a connected browser for half-open disconnects. 0 means 25s.
 	HeartbeatInterval time.Duration
 
+	// WriteTimeout bounds a single WebSocket frame write so a half-open
+	// browser cannot hold the session lock indefinitely during replay.
+	// 0 means 10s.
+	WriteTimeout time.Duration
+
 	// PongTimeout is retained for config compatibility. It is no longer used
 	// as a read deadline (that dropped idle sessions); liveness is now driven
 	// by HeartbeatInterval write probes. 0 means 60s.
@@ -49,6 +54,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.HeartbeatInterval <= 0 {
 		c.HeartbeatInterval = 25 * time.Second
+	}
+	if c.WriteTimeout <= 0 {
+		c.WriteTimeout = 10 * time.Second
 	}
 	if c.PongTimeout <= 0 {
 		c.PongTimeout = 60 * time.Second

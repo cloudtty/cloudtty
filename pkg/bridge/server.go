@@ -101,7 +101,7 @@ func (s *Server) serveConn(ws *websocket.Conn) {
 		return
 	}
 
-	conn := newWSConn(ws)
+	conn := newWSConn(ws, s.cfg.WriteTimeout)
 	if err := sess.attach(conn); err != nil {
 		_ = websocket.Message.Send(ws, EncodeOutput([]byte("bridge: "+err.Error()+"\r\n")))
 		return

@@ -26,14 +26,15 @@ import (
 // wsConn adapts x/net/websocket.Conn to browserConn. WebSocket writes must be
 // serialized, hence the write mutex.
 type wsConn struct {
-	ws        *websocket.Conn
-	wmu       sync.Mutex
-	pongCh    chan struct{}
-	closeOnce sync.Once
+	ws           *websocket.Conn
+	wmu          sync.Mutex
+	writeTimeout time.Duration
+	pongCh       chan struct{}
+	closeOnce    sync.Once
 }
 
-func newWSConn(ws *websocket.Conn) *wsConn {
-	c := &wsConn{ws: ws, pongCh: make(chan struct{}, 1)}
+func newWSConn(ws *websocket.Conn, writeTimeout time.Duration) *wsConn {
+	c := &wsConn{ws: ws, writeTimeout: writeTimeout, pongCh: make(chan struct{}, 1)}
 	ws.SetReadDeadline(time.Time{})
 	return c
 }
@@ -41,6 +42,11 @@ func newWSConn(ws *websocket.Conn) *wsConn {
 func (c *wsConn) WriteFrame(payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.writeTimeout > 0 {
+		if err := c.ws.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
+			return err
+		}
+	}
 	return websocket.Message.Send(c.ws, payload)
 }
 
