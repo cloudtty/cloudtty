@@ -438,6 +438,62 @@ func TestStaleGraceCallbackDoesNotEndNewGrace(t *testing.T) {
 	}
 }
 
+// blockingCloseSession stalls term.Close() so tests can observe the ordering
+// of browser and backend shutdown.
+type blockingCloseSession struct {
+	*fakeSession
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *blockingCloseSession) Close() error {
+	s.once.Do(func() {
+		close(s.closing)
+		<-s.release
+	})
+	return s.fakeSession.Close()
+}
+
+// TestFinishEndClosesBrowserBeforeBackend verifies that a slow backend Close
+// cannot keep the browser connection open after the session has ended.
+func TestFinishEndClosesBrowserBeforeBackend(t *testing.T) {
+	fb := newFakeBackend(backends.CapabilitySet{PTY: true, Resize: true})
+	term, err := fb.Open(context.Background(), backends.SandboxRef{}, backends.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := &blockingCloseSession{
+		fakeSession: term.(*fakeSession),
+		closing:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	s := newBridgeSession("test", blocked, fb.caps, Config{GracePeriod: time.Minute})
+	s.start()
+
+	c := newSyncConn()
+	if err := s.attach(c); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		s.endWith(backends.EndEvent{Kind: backends.EndEventExited})
+		close(done)
+	}()
+
+	<-blocked.closing // backend Close has started and is blocked
+	select {
+	case <-done:
+		t.Fatal("endWith returned before backend Close completed")
+	default:
+	}
+	if !c.isClosed() {
+		t.Fatal("browser connection stayed open while backend Close was blocked")
+	}
+	close(blocked.release)
+	<-done
+}
+
 // TestEndWithClosesBrowserConn verifies ending a session while a browser is
 // attached closes the WS connection instead of leaving it hanging.
 func TestEndWithClosesBrowserConn(t *testing.T) {

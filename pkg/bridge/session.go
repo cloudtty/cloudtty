@@ -288,11 +288,11 @@ func (s *bridgeSession) finishEnd(client browserConn, ended bool) {
 	if !ended {
 		return
 	}
-	_ = s.term.Close()
+	// Close the browser connection first: term.Close() may block on a backend
+	// RPC, and the frontend should not keep showing a connected terminal while
+	// that happens. Closing the WS unblocks serveConn's read loop immediately.
 	if client != nil {
-		// Closing the browser connection unblocks serveConn's read loop so the
-		// frontend does not keep showing a connected terminal after the
-		// session has ended.
 		_ = client.Close()
 	}
+	_ = s.term.Close()
 }
