@@ -481,7 +481,7 @@ export class Xterm extends Component<Props> {
                 // Force one repaint on the first OUTPUT frame: replayed output
                 // (e.g. bridge takeover) can arrive before xterm has rendered,
                 // leaving the screen blank until the next keypress.
-                if (!this.firstOutput) {
+                if (!this.firstOutput && data.byteLength > 0) {
                     this.firstOutput = true;
                     const { terminal } = this;
                     if (terminal) {
