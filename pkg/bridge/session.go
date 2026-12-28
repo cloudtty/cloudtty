@@ -117,19 +117,17 @@ func (s *bridgeSession) pump(out <-chan backends.OutputChunk) {
 		// Browser online: write directly. A slow browser blocks this
 		// pump, which is the backpressure the contract requires.
 		if err := client.WriteFrame(EncodeOutput(chunk.Data)); err != nil {
-			// Write failed: treat as a disconnect, detach and buffer — unless
-			// a takeover client already replaced it, in which case deliver to
-			// the new client instead of leaving a stale chunk in buf.
+			// Write failed: treat as a disconnect, detach and buffer. Do not
+			// resend to a replacement client: chunk.Data was already written
+			// to s.recent under s.mu before this write, so a takeover attach
+			// has replayed it (and no client is attached while s.buf holds
+			// data). Resending here would duplicate the chunk.
 			s.detach(client)
 			s.mu.Lock()
-			replacement := s.client
-			if replacement == nil {
+			if s.client == nil {
 				s.buf.Write(chunk.Data)
 			}
 			s.mu.Unlock()
-			if replacement != nil {
-				_ = replacement.WriteFrame(EncodeOutput(chunk.Data))
-			}
 		}
 	}
 	// Channel closed without an End chunk is an adapter violation; the pump's

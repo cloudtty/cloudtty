@@ -211,6 +211,65 @@ func TestAttachReplaysBeforeLiveOutput(t *testing.T) {
 	}
 }
 
+// gatedConn blocks its first WriteFrame until release is signalled, so a test
+// can hold the pump mid-write while a takeover attach runs.
+type gatedConn struct {
+	*syncConn
+	started chan struct{}
+	release chan error
+	once    sync.Once
+}
+
+func (c *gatedConn) WriteFrame(p []byte) error {
+	c.once.Do(func() {
+		close(c.started)
+		<-c.release
+	})
+	return c.syncConn.WriteFrame(p)
+}
+
+// TestTakeoverDoesNotDuplicateInFlightChunk covers the window where a takeover
+// replays a chunk that the old client's in-flight write is about to fail on.
+func TestTakeoverDoesNotDuplicateInFlightChunk(t *testing.T) {
+	for iter := 0; iter < 20; iter++ {
+		s, term := newTestSession(t, time.Minute)
+		old := &gatedConn{
+			syncConn: newSyncConn(),
+			started:  make(chan struct{}),
+			release:  make(chan error),
+		}
+		if err := s.attach(old); err != nil {
+			t.Fatal(err)
+		}
+		term.out <- backends.OutputChunk{Data: []byte("PAYLOAD")}
+		<-old.started // pump recorded PAYLOAD in recent and is blocked on old
+
+		next := newSyncConn()
+		if err := s.attach(next); err != nil {
+			t.Fatal(err)
+		}
+		old.release <- errors.New("conn closed")
+
+		// A sentinel after PAYLOAD proves the pump finished its failure path.
+		term.out <- backends.OutputChunk{Data: []byte("SENTINEL")}
+		deadline := time.Now().Add(2 * time.Second)
+		for !strings.Contains(next.output(), "SENTINEL") && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		out := next.output()
+		if !strings.Contains(out, "SENTINEL") {
+			t.Fatalf("iter %d: pump did not advance: %q", iter, out)
+		}
+		if got := strings.Count(out, "PAYLOAD"); got != 1 {
+			t.Fatalf("iter %d: PAYLOAD delivered %d times: %q", iter, got, out)
+		}
+		if s.buf.Len() != 0 {
+			t.Fatalf("iter %d: offline buffer holds %d bytes after takeover", iter, s.buf.Len())
+		}
+		s.endWith(backends.EndEvent{Kind: backends.EndEventExited})
+	}
+}
+
 // TestGraceExpiryVsReconnect hammers the boundary between grace expiry and a
 // reconnecting browser. A successful attach must never be killed by the timer
 // that was already firing when it attached.
