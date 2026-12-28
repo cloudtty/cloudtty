@@ -1,6 +1,6 @@
 # Build the bridge binary. The bridge serves browser WebSocket sessions and
 # hosts in-process sandbox adapters. One bridge Pod per CloudShell.
-FROM golang:1.21.11 AS builder
+FROM golang:1.26.12 AS builder
 
 ENV CGO_ENABLED=0
 ENV GOOS=linux
