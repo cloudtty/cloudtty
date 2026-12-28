@@ -46,6 +46,8 @@ After the cloudtty is intergated to your own UI, it would look like:
 
 - Step 1: Install the Operator and CRDs
 
+  > **Note:** The bundled `kubectl` in CloudShell images is v1.37.x, officially supporting Kubernetes v1.36–v1.38; Kubernetes 1.36 is the minimum recommended cluster version. See [chart compatibility notes](charts/cloudtty/readme.md#compatibility-notes).
+
   a. Install the operator using Helm
 
   ```shell
