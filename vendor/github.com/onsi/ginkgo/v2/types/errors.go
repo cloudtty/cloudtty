@@ -88,7 +88,7 @@ body of a {{bold}}Describe{{/}}, {{bold}}Context{{/}}, or {{bold}}When{{/}}.`, n
 	}
 }
 
-func (g ginkgoErrors) CaughtPanicDuringABuildPhase(caughtPanic interface{}, cl CodeLocation) error {
+func (g ginkgoErrors) CaughtPanicDuringABuildPhase(caughtPanic any, cl CodeLocation) error {
 	return GinkgoError{
 		Heading: "Assertion or Panic detected during tree construction",
 		Message: formatter.F(
@@ -189,7 +189,7 @@ func (g ginkgoErrors) InvalidDeclarationOfFlakeAttemptsAndMustPassRepeatedly(cl 
 	}
 }
 
-func (g ginkgoErrors) UnknownDecorator(cl CodeLocation, nodeType NodeType, decorator interface{}) error {
+func (g ginkgoErrors) UnknownDecorator(cl CodeLocation, nodeType NodeType, decorator any) error {
 	return GinkgoError{
 		Heading:      "Unknown Decorator",
 		Message:      formatter.F(`[%s] node was passed an unknown decorator: '%#v'`, nodeType, decorator),
@@ -320,7 +320,7 @@ func (g ginkgoErrors) DeferCleanupInvalidFunction(cl CodeLocation) error {
 func (g ginkgoErrors) PushingCleanupNodeDuringTreeConstruction(cl CodeLocation) error {
 	return GinkgoError{
 		Heading:      "DeferCleanup must be called inside a setup or subject node",
-		Message:      "You must call DeferCleanup inside a setup node (e.g. BeforeEach, BeforeSuite, AfterAll...) or a subject node (i.e. It).  You can't call DeferCleanup at the top-level or in a container node - use the After* family of setup nodes instead.",
+		Message:      "You must call DeferCleanup inside a setup node (e.g. BeforeEach, BeforeSuite, AfterAll...) or a subject node (i.e. It).  You can't call DeferCleanup at the top-level or in a container node - use the After* family of setup nodes instead.  GinkgoT().Cleanup, TempDir, Setenv, Chdir and Context call DeferCleanup too, and so do libraries you pass GinkgoT() to, such as mock controllers - create those in a setup node like BeforeEach, not in a container.",
 		CodeLocation: cl,
 		DocLink:      "cleaning-up-our-cleanup-code-defercleanup",
 	}
@@ -344,8 +344,54 @@ func (g ginkgoErrors) PushingCleanupInCleanupNode(cl CodeLocation) error {
 	}
 }
 
+func (g ginkgoErrors) PushingCleanupInOnFailureNode(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "DeferCleanup cannot be called in a DeferOnFailure callback",
+		Message:      "DeferOnFailure callbacks run while the spec is failing, just before its teardown.  Register cleanup in the setup or subject node that created the resource instead.",
+		CodeLocation: cl,
+		DocLink:      "capturing-failure-state-deferonfailure",
+	}
+}
+
+/* DeferOnFailure errors */
+func (g ginkgoErrors) DeferOnFailureInvalidFunction(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "DeferOnFailure requires a valid function",
+		Message:      "You must pass DeferOnFailure a function to invoke.  If the function's last return value is a non-nil error, the callback fails; any other return values are ignored.  The function can take arbitrarily many arguments and you should provide these to DeferOnFailure to pass along to the function.",
+		CodeLocation: cl,
+		DocLink:      "capturing-failure-state-deferonfailure",
+	}
+}
+
+func (g ginkgoErrors) PushingOnFailureNodeDuringTreeConstruction(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "DeferOnFailure must be called inside a setup or subject node",
+		Message:      "You must call DeferOnFailure inside BeforeSuite, SynchronizedBeforeSuite (in the function that runs on all processes), BeforeAll, BeforeEach, JustBeforeEach, or It.  You can't call DeferOnFailure at the top-level or in a container node.",
+		CodeLocation: cl,
+		DocLink:      "capturing-failure-state-deferonfailure",
+	}
+}
+
+func (g ginkgoErrors) PushingOnFailureNodeInInvalidNode(cl CodeLocation, nodeType NodeType) error {
+	return GinkgoError{
+		Heading:      fmt.Sprintf("DeferOnFailure cannot be called in %s", nodeType),
+		Message:      "DeferOnFailure registers a callback that runs before teardown when a failure occurs.  It can only be called from BeforeSuite, SynchronizedBeforeSuite (in the function that runs on all processes), BeforeAll, BeforeEach, JustBeforeEach, or It - not from teardown, reporting, cleanup, or other DeferOnFailure callbacks.",
+		CodeLocation: cl,
+		DocLink:      "capturing-failure-state-deferonfailure",
+	}
+}
+
+func (g ginkgoErrors) PushingOnFailureNodeInSynchronizedBeforeSuiteProc1(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "DeferOnFailure cannot be called in the first function passed to SynchronizedBeforeSuite",
+		Message:      "That function only runs on process #1, so a DeferOnFailure registered there would only cover the specs that run on process #1.  Call DeferOnFailure in the second function passed to SynchronizedBeforeSuite (which runs on all processes) instead.",
+		CodeLocation: cl,
+		DocLink:      "capturing-failure-state-deferonfailure",
+	}
+}
+
 /* ReportEntry errors */
-func (g ginkgoErrors) TooManyReportEntryValues(cl CodeLocation, arg interface{}) error {
+func (g ginkgoErrors) TooManyReportEntryValues(cl CodeLocation, arg any) error {
 	return GinkgoError{
 		Heading:      "Too Many ReportEntry Values",
 		Message:      formatter.F(`{{bold}}AddGinkgoReport{{/}} can only be given one value. Got unexpected value: %#v`, arg),
@@ -360,6 +406,15 @@ func (g ginkgoErrors) AddReportEntryNotDuringRunPhase(cl CodeLocation) error {
 		Message:      formatter.F(`It looks like you are calling {{bold}}AddGinkgoReport{{/}} outside of a running spec.  Make sure you call {{bold}}AddGinkgoReport{{/}} inside a runnable node such as It or BeforeEach and not inside the body of a container such as Describe or Context.`),
 		CodeLocation: cl,
 		DocLink:      "attaching-data-to-reports",
+	}
+}
+
+func (g ginkgoErrors) InterceptSpecStateNotDuringRunPhase(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "Ginkgo detected an issue with your spec structure",
+		Message:      formatter.F(`It looks like you are calling {{bold}}InterceptSpecState{{/}} outside of a running spec.  Make sure you call {{bold}}InterceptSpecState{{/}} inside a runnable node such as It or BeforeEach and not inside the body of a container such as Describe or Context.`),
+		CodeLocation: cl,
+		DocLink:      "testing-helpers-that-call-skip-or-fail",
 	}
 }
 
@@ -385,8 +440,21 @@ func (g ginkgoErrors) InvalidFileFilter(filter string) error {
 func (g ginkgoErrors) InvalidFileFilterRegularExpression(filter string, err error) error {
 	return GinkgoError{
 		Heading: "Invalid File Filter Regular Expression",
-		Message: fmt.Sprintf(`The provided file filter: "%s" included an invalid regular expression.  regexp.Compile error: %s`, filter, err),
-		DocLink: "filtering-specs",
+		Message: fmt.Sprintf(`The provided file filter: "%s" included an invalid regular expression.  regexp.Compile error: %s
+
+Go regular expressions use RE2 syntax, which does not support lookaheads, lookbehinds or backreferences.`, filter, err),
+		DocLink: "location-based-filtering",
+	}
+}
+
+/* Text Filter errors */
+func (g ginkgoErrors) InvalidTextFilterRegularExpression(flag string, err error) error {
+	return GinkgoError{
+		Heading: "Invalid Focus/Skip Regular Expression",
+		Message: fmt.Sprintf(`The regular expression provided to %s is invalid.  regexp.Compile error: %s
+
+Go regular expressions use RE2 syntax, which does not support lookaheads (e.g. "(?=foo)"), lookbehinds or backreferences.  When %s is passed more than once the expressions are ORed together with "|" before they are compiled.`, flag, err, flag),
+		DocLink: "description-based-filtering",
 	}
 }
 
@@ -429,6 +497,33 @@ func (g ginkgoErrors) InvalidEmptyLabel(cl CodeLocation) error {
 		Message:      "Labels cannot be empty",
 		CodeLocation: cl,
 		DocLink:      "spec-labels",
+	}
+}
+
+func (g ginkgoErrors) InvalidSemVerConstraint(semVerConstraint, errMsg string, cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "Invalid SemVerConstraint",
+		Message:      fmt.Sprintf("'%s' is an invalid SemVerConstraint: %s", semVerConstraint, errMsg),
+		CodeLocation: cl,
+		DocLink:      "spec-semantic-version-filtering",
+	}
+}
+
+func (g ginkgoErrors) InvalidEmptySemVerConstraint(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "Invalid Empty SemVerConstraint",
+		Message:      "SemVerConstraint cannot be empty",
+		CodeLocation: cl,
+		DocLink:      "spec-semantic-version-filtering",
+	}
+}
+
+func (g ginkgoErrors) InvalidEmptyComponentForSemVerConstraint(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "Invalid Empty Component for ComponentSemVerConstraint",
+		Message:      "ComponentSemVerConstraint requires a non-empty component name",
+		CodeLocation: cl,
+		DocLink:      "spec-semantic-version-filtering",
 	}
 }
 
@@ -505,6 +600,15 @@ func (g ginkgoErrors) IncorrectVariadicParameterTypeToTableFunction(expected, ac
 	}
 }
 
+func (g ginkgoErrors) ContextsCannotBeUsedInSubtreeTables(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "Contexts cannot be used in subtree tables",
+		Message:      "You''ve defined a subtree body function that accepts a context but did not provide one in the table entry.  Ginkgo SpecContexts can only be passed in to subject and setup nodes - so if you are trying to implement a spec timeout you should request a context in the It function within your subtree body function, not in the subtree body function itself.",
+		CodeLocation: cl,
+		DocLink:      "table-specs",
+	}
+}
+
 /* Parallel Synchronization errors */
 
 func (g ginkgoErrors) AggregatedReportUnavailableDueToNodeDisappearing() error {
@@ -530,7 +634,7 @@ func (g ginkgoErrors) SynchronizedBeforeSuiteDisappearedOnProc1() error {
 
 /* Configuration errors */
 
-func (g ginkgoErrors) UnknownTypePassedToRunSpecs(value interface{}) error {
+func (g ginkgoErrors) UnknownTypePassedToRunSpecs(value any) error {
 	return GinkgoError{
 		Heading: "Unknown Type passed to RunSpecs",
 		Message: fmt.Sprintf("RunSpecs() accepts labels, and configuration of type types.SuiteConfig and/or types.ReporterConfig.\n You passed in: %v", value),
@@ -585,6 +689,21 @@ func (g ginkgoErrors) GracePeriodCannotBeZero() error {
 	}
 }
 
+func (g ginkgoErrors) InvalidSleepOnFailureConfiguration() error {
+	return GinkgoError{
+		Heading: "Ginkgo requires a non-negative --sleep-on-failure.",
+		Message: "Please set --sleep-on-failure to a positive duration (e.g. 5m), or 0 to disable it.",
+	}
+}
+
+func (g ginkgoErrors) SleepOnFailureInParallelConfiguration() error {
+	return GinkgoError{
+		Heading: "Ginkgo only supports --sleep-on-failure in serial mode.",
+		Message: "--sleep-on-failure pauses a failed spec on a live system for inspection, which only makes sense when the suite runs serially.  Please run again without -p or --procs, or unset --sleep-on-failure.",
+		DocLink: "spec-timeouts-and-interruptible-nodes",
+	}
+}
+
 func (g ginkgoErrors) ConflictingVerbosityConfiguration() error {
 	return GinkgoError{
 		Heading: "Conflicting reporter verbosity settings.",
@@ -596,6 +715,13 @@ func (g ginkgoErrors) InvalidOutputInterceptorModeConfiguration(value string) er
 	return GinkgoError{
 		Heading: fmt.Sprintf("Invalid value '%s' for --output-interceptor-mode.", value),
 		Message: "You must choose one of 'dup', 'swap', or 'none'.",
+	}
+}
+
+func (g ginkgoErrors) InvalidOutputCaptureLimitConfiguration(value string) error {
+	return GinkgoError{
+		Heading: fmt.Sprintf("Invalid value '%s' for --output-capture-limit.", value),
+		Message: "Pass a size in bytes, optionally followed by B, KB, MB or GB (e.g. 512KB or 10MB), or 0 for no limit.",
 	}
 }
 
@@ -617,6 +743,20 @@ func (g ginkgoErrors) BothRepeatAndUntilItFails() error {
 	return GinkgoError{
 		Heading: "--repeat and --until-it-fails are both set",
 		Message: "--until-it-fails directs Ginkgo to rerun specs indefinitely until they fail.  --repeat directs Ginkgo to rerun specs a set number of times.  You can't set both... which would you like?",
+	}
+}
+
+func (g ginkgoErrors) ExpectFilenameNotPath(flag string, path string) error {
+	return GinkgoError{
+		Heading: fmt.Sprintf("%s expects a filename but was given a path: %s", flag, path),
+		Message: fmt.Sprintf("%s takes a filename, not a path.  Use --output-dir to specify a directory to collect all test outputs.", flag),
+	}
+}
+
+func (g ginkgoErrors) FlagAfterPositionalParameter() error {
+	return GinkgoError{
+		Heading: "Malformed arguments - detected a flag after the package liste",
+		Message: "Make sure all flags appear {{bold}}after{{/}} the Ginkgo subcommand and {{bold}}before{{/}} your list of packages (or './...').\n{{gray}}e.g. 'ginkgo run -p my_package' is valid but `ginkgo -p run my_package` is not.\n{{gray}}e.g. 'ginkgo -p -vet=\"\" ./...' is valid but 'ginkgo -p ./... -vet=\"\"' is not{{/}}",
 	}
 }
 
