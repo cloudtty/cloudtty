@@ -7,7 +7,7 @@ require (
 	github.com/onsi/gomega v1.30.0
 	github.com/pkg/errors v0.9.1
 	github.com/spf13/cobra v1.7.0
-	istio.io/api v1.19.3
+	istio.io/api v1.32.2
 	istio.io/client-go v1.19.3
 	k8s.io/api v0.28.2
 	k8s.io/apimachinery v0.28.2
