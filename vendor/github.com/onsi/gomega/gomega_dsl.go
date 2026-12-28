@@ -16,13 +16,19 @@ package gomega
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/onsi/gomega/internal"
 	"github.com/onsi/gomega/types"
 )
 
-const GOMEGA_VERSION = "1.30.0"
+var gomegaType = reflect.TypeOf((*Gomega)(nil)).Elem()
+
+const GOMEGA_VERSION = "1.47.2"
 
 const nilGomegaPanic = `You are trying to make an assertion, but haven't registered Gomega's fail handler.
 If you're using Ginkgo then you probably forgot to put your assertion in an It().
@@ -164,6 +170,190 @@ func InterceptGomegaFailure(f func()) (err error) {
 	return err
 }
 
+// VerifyAll runs every assertion in the function it is passed and reports all of the failures at once,
+// instead of stopping at the first.  If anything failed, VerifyAll makes a single failure through the
+// registered fail handler, located at the call to VerifyAll, that lists each failed assertion in order
+// with the file and line of the Expect (or Eventually, or Consistently) that failed, honouring the offset
+// of ExpectWithOffset and WithOffset but not GinkgoHelper.  If nothing failed VerifyAll does nothing.
+//
+// VerifyAll takes one of two kinds of function.  The first makes its assertions with the global DSL:
+//
+//	VerifyAll(func() {
+//		Expect(a).To(Equal(1))
+//		Expect(b).To(Equal(2))
+//	})
+//
+// This works by swapping the global fail handler for the duration of the function, as
+// InterceptGomegaFailures does, so it is not safe to use from several goroutines at once, nor to make
+// assertions from goroutines the function starts.  For those, pass a function that takes a Gomega and
+// make the assertions through it:
+//
+//	VerifyAll(func(g Gomega) {
+//		g.Expect(a).To(Equal(1))
+//		g.Eventually(b).Should(Equal(2))
+//	})
+//
+// Here the global fail handler is never touched, so any number of VerifyAll calls can run in parallel.
+//
+// If the function panics, the failures recorded so far (if any) are reported, noting the panic, and the
+// original panic value is then raised again.  A fail handler that itself panics, as Ginkgo's does,
+// takes the place of that second panic.
+//
+// Anything that ends the spec from inside the function - Skip, Ginkgo's Fail, a global Expect made in the
+// func(g Gomega) form by mistake - wins, and the failures recorded so far are lost.
+//
+// The report goes through the global fail handler, so VerifyAll needs RegisterFailHandler (as Ginkgo does)
+// or RegisterTestingT(t) to have been called.
+//
+// Any other argument is a failure; VerifyAll does not panic on it.
+func VerifyAll(assertions any) {
+	ensureDefaultGomegaIsConfigured()
+	internalGomega(Default).THelper()
+	fail := internalGomega(Default).Fail
+
+	fn, takesGomega := verifyAllFunction(assertions)
+	if !fn.IsValid() {
+		fail(fmt.Sprintf("VerifyAll must be passed a func() or a func(g Gomega) that returns nothing, but was passed %s", describeVerifyAllArgument(assertions)), 1)
+		return
+	}
+
+	recorder := &verifyAllRecorder{}
+	reportAfterGoexit := func() {
+		internalGomega(Default).THelper()
+		fail(verifyAllMessage(recorder.failures(), false, nil), 0)
+	}
+
+	panicked, panicValue := recordPanicIfFailed(recorder, reportAfterGoexit, func() {
+		if takesGomega {
+			fn.Call([]reflect.Value{reflect.ValueOf(NewGomega(recorder.record))})
+		} else {
+			interceptWith(recorder.record, func() { fn.Call(nil) })
+		}
+	})
+
+	failures := recorder.failures()
+	if len(failures) == 0 {
+		return
+	}
+	fail(verifyAllMessage(failures, panicked, panicValue), 1)
+	if panicked {
+		panic(panicValue)
+	}
+}
+
+// verifyAllRecorder collects failures under a lock because the g handed to a VerifyAll function can be
+// used from goroutines the function starts.
+type verifyAllRecorder struct {
+	lock     sync.Mutex
+	recorded []string
+}
+
+// record is a fail handler.  Its callerSkip counts frames up from record to the failing assertion, as
+// Ginkgo's Fail reads it.
+func (r *verifyAllRecorder) record(message string, callerSkip ...int) {
+	skip := 0
+	if len(callerSkip) > 0 {
+		skip = callerSkip[0]
+	}
+	_, file, line, _ := runtime.Caller(skip + 1)
+	entry := fmt.Sprintf("%s:%d\n%s", file, line, indentVerifyAllMessage(message))
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.recorded = append(r.recorded, entry)
+}
+
+func (r *verifyAllRecorder) failures() []string {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	return append([]string(nil), r.recorded...)
+}
+
+func indentVerifyAllMessage(message string) string {
+	lines := strings.Split(message, "\n")
+	for i, line := range lines {
+		if line != "" {
+			lines[i] = "    " + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// verifyAllFunction returns assertions as a reflect.Value if it is a non-nil func() or func(Gomega),
+// and the zero Value if it is anything else.
+func verifyAllFunction(assertions any) (fn reflect.Value, takesGomega bool) {
+	fn = reflect.ValueOf(assertions)
+	if fn.Kind() != reflect.Func || fn.IsNil() {
+		return reflect.Value{}, false
+	}
+	t := fn.Type()
+	switch {
+	case t.NumOut() != 0 || t.IsVariadic():
+		return reflect.Value{}, false
+	case t.NumIn() == 0:
+		return fn, false
+	case t.NumIn() == 1 && t.In(0) == gomegaType:
+		return fn, true
+	}
+	return reflect.Value{}, false
+}
+
+func describeVerifyAllArgument(assertions any) string {
+	if assertions == nil {
+		return "nil"
+	}
+	if fn := reflect.ValueOf(assertions); fn.Kind() == reflect.Func && fn.IsNil() {
+		return fmt.Sprintf("a nil %T", assertions)
+	}
+	return fmt.Sprintf("a value of type %T", assertions)
+}
+
+// recordPanicIfFailed runs f.  A panic in f is left alone, so the original stack survives, unless
+// something failed first; then it is recovered so the caller can report the failures and raise it again.
+// If f ends the goroutine instead (t.FailNow does), the failures are reported by reportAfterGoexit
+// before the goroutine finishes.
+func recordPanicIfFailed(recorder *verifyAllRecorder, reportAfterGoexit func(), f func()) (panicked bool, panicValue any) {
+	completed := false
+	defer func() {
+		if completed || len(recorder.failures()) == 0 {
+			return
+		}
+		panicked, panicValue = true, recover()
+		if panicValue == nil {
+			panicked = false
+			reportAfterGoexit()
+		}
+	}()
+	f()
+	completed = true
+	return
+}
+
+// interceptWith runs f with the global fail handler replaced by fail.  The swap is visible to every goroutine.
+func interceptWith(fail types.GomegaFailHandler, f func()) {
+	originalHandler := internalGomega(Default).Fail
+	internalGomega(Default).Fail = fail
+	defer func() {
+		internalGomega(Default).Fail = originalHandler
+	}()
+	f()
+}
+
+func verifyAllMessage(failures []string, panicked bool, panicValue any) string {
+	noun := "assertions"
+	if len(failures) == 1 {
+		noun = "assertion"
+	}
+	header := fmt.Sprintf("VerifyAll: %d %s failed", len(failures), noun)
+	if panicked {
+		header += ", then the function panicked"
+	}
+	message := header + "\n\n" + strings.Join(failures, "\n\n")
+	if panicked {
+		message += fmt.Sprintf("\n\nThe function panicked with: %v", panicValue)
+	}
+	return message
+}
+
 func ensureDefaultGomegaIsConfigured() {
 	if !internalGomega(Default).IsConfigured() {
 		panic(nilGomegaPanic)
@@ -178,7 +368,7 @@ func ensureDefaultGomegaIsConfigured() {
 // All subsequent arguments will be required to be nil/zero.
 //
 // This is convenient if you want to make an assertion on a method/function that returns
-// a value and an error - a common patter in Go.
+// a value and an error - a common pattern in Go.
 //
 // For example, given a function with signature:
 //
@@ -191,7 +381,7 @@ func ensureDefaultGomegaIsConfigured() {
 // Will succeed only if `MyAmazingThing()` returns `(3, nil)`
 //
 // Ω and Expect are identical
-func Ω(actual interface{}, extra ...interface{}) Assertion {
+func Ω(actual any, extra ...any) Assertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.Ω(actual, extra...)
 }
@@ -217,7 +407,7 @@ func Ω(actual interface{}, extra ...interface{}) Assertion {
 // Will succeed only if `MyAmazingThing()` returns `(3, nil)`
 //
 // Expect and Ω are identical
-func Expect(actual interface{}, extra ...interface{}) Assertion {
+func Expect(actual any, extra ...any) Assertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.Expect(actual, extra...)
 }
@@ -233,7 +423,7 @@ func Expect(actual interface{}, extra ...interface{}) Assertion {
 // This is most useful in helper functions that make assertions.  If you want Gomega's
 // error message to refer to the calling line in the test (as opposed to the line in the helper function)
 // set the first argument of `ExpectWithOffset` appropriately.
-func ExpectWithOffset(offset int, actual interface{}, extra ...interface{}) Assertion {
+func ExpectWithOffset(offset int, actual any, extra ...any) Assertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.ExpectWithOffset(offset, actual, extra...)
 }
@@ -319,7 +509,19 @@ you an also use Eventually().WithContext(ctx) to pass in the context.  Passed-in
 		Eventually(client.FetchCount).WithContext(ctx).WithArguments("/users").Should(BeNumerically(">=", 17))
 	}, SpecTimeout(time.Second))
 
-Either way the context passd to Eventually is also passed to the underlying function.  Now, when Ginkgo cancels the context both the FetchCount client and Gomega will be informed and can exit.
+Either way the context passed to Eventually is also passed to the underlying function.  Now, when Ginkgo cancels the context both the FetchCount client and Gomega will be informed and can exit.
+
+By default, when a context is passed to Eventually *without* an explicit timeout, Gomega will rely solely on the context's cancellation to determine when to stop polling.  If you want to specify a timeout in addition to the context you can do so using the .WithTimeout() method.  For example:
+
+	Eventually(client.FetchCount).WithContext(ctx).WithTimeout(10*time.Second).Should(BeNumerically(">=", 17))
+
+now either the context cancellation or the timeout will cause Eventually to stop polling.
+
+If, instead, you would like to opt out of this behavior and have Gomega's default timeouts govern Eventuallys that take a context you can call:
+
+	EnforceDefaultTimeoutsWhenUsingContexts()
+
+in the DSL (or on a Gomega instance).  Now all calls to Eventually that take a context will fail if either the context is cancelled or the default timeout elapses.
 
 **Category 3: Making assertions _in_ the function passed into Eventually**
 
@@ -372,13 +574,13 @@ You can ensure that you get a number of consecutive successful tries before succ
 
 Finally, in addition to passing timeouts and a context to Eventually you can be more explicit with Eventually's chaining configuration methods:
 
-	Eventually(..., "1s", "2s", ctx).Should(...)
+	Eventually(..., "10s", "2s", ctx).Should(...)
 
 is equivalent to
 
-	Eventually(...).WithTimeout(time.Second).WithPolling(2*time.Second).WithContext(ctx).Should(...)
+	Eventually(...).WithTimeout(10*time.Second).WithPolling(2*time.Second).WithContext(ctx).Should(...)
 */
-func Eventually(actualOrCtx interface{}, args ...interface{}) AsyncAssertion {
+func Eventually(actualOrCtx any, args ...any) AsyncAssertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.Eventually(actualOrCtx, args...)
 }
@@ -392,7 +594,7 @@ func Eventually(actualOrCtx interface{}, args ...interface{}) AsyncAssertion {
 // `EventuallyWithOffset` specifying a timeout interval (and an optional polling interval) are
 // the same as `Eventually(...).WithOffset(...).WithTimeout` or
 // `Eventually(...).WithOffset(...).WithTimeout(...).WithPolling`.
-func EventuallyWithOffset(offset int, actualOrCtx interface{}, args ...interface{}) AsyncAssertion {
+func EventuallyWithOffset(offset int, actualOrCtx any, args ...any) AsyncAssertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.EventuallyWithOffset(offset, actualOrCtx, args...)
 }
@@ -412,7 +614,7 @@ Consistently is useful in cases where you want to assert that something *does no
 
 This will block for 200 milliseconds and repeatedly check the channel and ensure nothing has been received.
 */
-func Consistently(actualOrCtx interface{}, args ...interface{}) AsyncAssertion {
+func Consistently(actualOrCtx any, args ...any) AsyncAssertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.Consistently(actualOrCtx, args...)
 }
@@ -423,13 +625,13 @@ func Consistently(actualOrCtx interface{}, args ...interface{}) AsyncAssertion {
 //
 // `ConsistentlyWithOffset` is the same as `Consistently(...).WithOffset` and
 // optional `WithTimeout` and `WithPolling`.
-func ConsistentlyWithOffset(offset int, actualOrCtx interface{}, args ...interface{}) AsyncAssertion {
+func ConsistentlyWithOffset(offset int, actualOrCtx any, args ...any) AsyncAssertion {
 	ensureDefaultGomegaIsConfigured()
 	return Default.ConsistentlyWithOffset(offset, actualOrCtx, args...)
 }
 
 /*
-StopTrying can be used to signal to Eventually and Consistentlythat they should abort and stop trying.  This always results in a failure of the assertion - and the failure message is the content of the StopTrying signal.
+StopTrying can be used to signal to Eventually and Consistently that they should abort and stop trying.  This always results in a failure of the assertion - and the failure message is the content of the StopTrying signal.
 
 You can send the StopTrying signal by either returning StopTrying("message") as an error from your passed-in function _or_ by calling StopTrying("message").Now() to trigger a panic and end execution.
 
@@ -489,6 +691,16 @@ func SetDefaultConsistentlyDuration(t time.Duration) {
 // SetDefaultConsistentlyPollingInterval sets the default polling interval for Consistently.
 func SetDefaultConsistentlyPollingInterval(t time.Duration) {
 	Default.SetDefaultConsistentlyPollingInterval(t)
+}
+
+// EnforceDefaultTimeoutsWhenUsingContexts forces `Eventually` to apply a default timeout even when a context is provided.
+func EnforceDefaultTimeoutsWhenUsingContexts() {
+	Default.EnforceDefaultTimeoutsWhenUsingContexts()
+}
+
+// DisableDefaultTimeoutsWhenUsingContext disables the default timeout when a context is provided to `Eventually`.
+func DisableDefaultTimeoutsWhenUsingContext() {
+	Default.DisableDefaultTimeoutsWhenUsingContext()
 }
 
 // AsyncAssertion is returned by Eventually and Consistently and polls the actual value passed into Eventually against
