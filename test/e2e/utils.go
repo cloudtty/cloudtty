@@ -49,6 +49,7 @@ import (
 const (
 	operatorImage      = "ghcr.io/cloudtty/cloudshell-operator:e2e"
 	cloudshellImage    = "ghcr.io/cloudtty/cloudshell:e2e"
+	bridgeImage        = "ghcr.io/cloudtty/cloudtty-bridge:e2e"
 	operatorNamespace  = "cloudtty-system"
 	operatorDeployment = "cloudtty-controller-manager"
 )
@@ -112,6 +113,7 @@ func installOperator() {
 		"--set", "cloudshell.image.tag=e2e",
 		"--set", "image.pullPolicy=IfNotPresent",
 		"--set", "cloudshell.image.pullPolicy=IfNotPresent",
+		"--set", "bridge.image.tag=e2e",
 		"--set", "coreWorkerLimit=2",
 		"--set", "maxWorkerLimit=5",
 		"--wait",

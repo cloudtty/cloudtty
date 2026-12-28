@@ -5,6 +5,7 @@ REVISION ?= $(shell git describe --tags --dirty 2>/dev/null)
 
 OPERATOR_IMG ?= ghcr.io/cloudtty/cloudshell-operator:$(REVISION)
 TTY_IMG ?= ghcr.io/cloudtty/cloudshell:$(REVISION)
+BRIDGE_IMG ?= ghcr.io/cloudtty/cloudtty-bridge:$(REVISION)
 #NOTE: job.yaml.tmpl image should align with above
 
 # Kylin-based cloudshell image (see docker/cloudshell/Dockerfile.kylin)
@@ -89,6 +90,7 @@ release: build-chart docker-build docker-push
 docker-build: test ## Build docker image with the manager.
 	docker build -t ${OPERATOR_IMG} . -f docker/operator/Dockerfile
 	docker build -t ${TTY_IMG} . -f docker/cloudshell/Dockerfile
+	docker build -t ${BRIDGE_IMG} . -f docker/bridge/Dockerfile
 
 .PHONY: docker-build-kylin
 docker-build-kylin: ## Build the Kylin-based cloudshell docker image.
@@ -122,6 +124,7 @@ kind-delete: ## Delete the kind cluster.
 kind-load: docker-build ## Build and load images into kind.
 	kind load docker-image ${OPERATOR_IMG} --name kind
 	kind load docker-image ${TTY_IMG} --name kind
+	kind load docker-image ${BRIDGE_IMG} --name kind
 
 # Local one-shot e2e: create cluster -> build & load images -> run tests
 .PHONY: local-e2e-test
