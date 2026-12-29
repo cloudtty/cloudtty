@@ -280,25 +280,6 @@ func TestDesiredBridgeService(t *testing.T) {
 	}
 }
 
-func TestNeedsBridgeService(t *testing.T) {
-	cases := []struct {
-		mode cloudshellv1alpha1.ExposureMode
-		want bool
-	}{
-		{"", false},
-		{cloudshellv1alpha1.ExposureServiceNodePort, false},
-		{cloudshellv1alpha1.ExposureServiceClusterIP, true},
-		{cloudshellv1alpha1.ExposureIngress, true},
-		{cloudshellv1alpha1.ExposureVirtualService, true},
-		{cloudshellv1alpha1.ExposureGatewayAPI, true},
-	}
-	for _, tc := range cases {
-		if got := needsBridgeService(tc.mode); got != tc.want {
-			t.Errorf("needsBridgeService(%q) = %v, want %v", tc.mode, got, tc.want)
-		}
-	}
-}
-
 // routeCleanupClient is a minimal in-memory client for removeBridge cleanup
 // tests: it only implements Get/Delete/Update, which are the calls made by
 // removeBridge, removeCloudshellRoute, and deleteGatewayAPIRoute.
