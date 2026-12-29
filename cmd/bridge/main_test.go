@@ -19,6 +19,8 @@ limitations under the License.
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -78,5 +80,38 @@ func TestBridgeConfigMalformedFallsBackToZero(t *testing.T) {
 	}
 	if cfg.PongTimeout != 0 {
 		t.Errorf("zero PongTimeout = %v, want 0", cfg.PongTimeout)
+	}
+}
+
+func TestNormalizeLeadingSlashes(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ws:" + r.URL.Path))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("index:" + r.URL.Path))
+	})
+	h := normalizeLeadingSlashes(mux)
+
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"/ws", "ws:/ws"},
+		{"//ws", "ws:/ws"},
+		{"///ws", "ws:/ws"},
+		{"/", "index:/"},
+		{"//", "index:/"},
+		{"//apis/v1alpha1/cloudshell/demo", "index:/apis/v1alpha1/cloudshell/demo"},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("path %q status = %d, want 200", tc.path, rec.Code)
+		}
+		if got := rec.Body.String(); got != tc.want {
+			t.Errorf("path %q body = %q, want %q", tc.path, got, tc.want)
+		}
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/klog/v2"
@@ -109,12 +110,29 @@ func main() {
 	klog.InfoS("bridge server starting", "addr", addr, "backend", backendType)
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           normalizeLeadingSlashes(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		klog.Fatalf("bridge server failed: %v", err)
 	}
+}
+
+// normalizeLeadingSlashes collapses duplicate leading slashes before passing
+// the request to ServeMux. Istio's VirtualService template combines a prefix
+// match with `rewrite.uri: /`, which rewrites "<prefix>/ws" to "//ws"; ttyd
+// accepted that path, but Go's ServeMux responds with a 307 redirect to "/ws"
+// that the browser's WebSocket client does not follow. Folding the slashes
+// in-process keeps the existing VirtualService template working without
+// changing the legacy ttyd path.
+func normalizeLeadingSlashes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "//") {
+			r.URL.Path = "/" + strings.TrimLeft(r.URL.Path, "/")
+			r.URL.RawPath = ""
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // envResolver builds a bridge.Resolver from the env injected by the
