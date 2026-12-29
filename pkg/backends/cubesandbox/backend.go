@@ -55,11 +55,12 @@ func (b *Backend) Ready(ctx context.Context, ref backends.SandboxRef) error {
 // Attach / Replay / Teardown stay false: the bridge handles browser reconnect
 // in memory, there is no output replay store, and this adapter creates no
 // helper resources inside the sandbox. INT is absent from the out-of-band
-// signal list because envd's SendSignal only accepts TERM/KILL; Ctrl-C still
-// works through the PTY ^C character when the shell reinstalls its SIGINT
-// handler (use an interactive shell such as /bin/bash). The TERM/KILL-only
-// signal set matches E2B's PTY API (https://docs.e2b.dev/sandbox/pty) and was
-// verified against envd's SendSignal in fake_envd_test.go.
+// signal list because envd's SendSignal only accepts TERM/KILL; Ctrl-C travels
+// through the PTY ^C character, and Open resets the inherited SIG_IGN before
+// starting the shell so foreground commands (e.g. tail -f) are interruptible.
+// The TERM/KILL-only signal set matches E2B's PTY API
+// (https://docs.e2b.dev/sandbox/pty) and was verified against envd's
+// SendSignal in fake_envd_test.go.
 func (b *Backend) Capabilities(context.Context, backends.SandboxRef) (backends.CapabilitySet, error) {
 	return backends.CapabilitySet{
 		PTY:     true,
@@ -67,6 +68,19 @@ func (b *Backend) Capabilities(context.Context, backends.SandboxRef) (backends.C
 		Signals: []backends.Signal{backends.SignalTERM, backends.SignalKILL},
 	}, nil
 }
+
+// sigintResetScript restores SIGINT/SIGQUIT to SIG_DFL before exec'ing the
+// configured shell. CubeSandbox's envd starts processes with SIGINT ignored
+// (SigIgn=0x2), which interactive bash inherits as an ignored SIGINT;
+// without this reset the PTY ^C byte only echoes and never interrupts
+// foreground commands such as tail -f. python3 is used as a small launcher
+// because shells themselves restore the inherited SIG_IGN across exec; if the
+// image lacks python3, Open falls back to starting the shell directly.
+const sigintResetScript = `import signal, os, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])
+`
 
 // Open starts a shell in the sandbox and returns a session bound to its pid.
 // It consumes the first Start frame synchronously (that is where envd reports
@@ -88,45 +102,58 @@ func (b *Backend) Open(ctx context.Context, ref backends.SandboxRef, opts backen
 		cols = opts.Cols
 	}
 
-	streamCtx, cancel := context.WithCancel(ctx)
-	body, err := b.client.stream(streamCtx, endpoint, token, host, methodStart, processRequest{
-		Process: processRef{Cmd: shell, Args: args},
-		PTY:     &ptyConfig{Size: ptySize{Cols: cols, Rows: rows}},
-		Stdin:   false,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
+	start := func(cmd string, cmdArgs []string) (backends.TerminalSession, error) {
+		streamCtx, cancel := context.WithCancel(ctx)
+		body, err := b.client.stream(streamCtx, endpoint, token, host, methodStart, processRequest{
+			Process: processRef{Cmd: cmd, Args: cmdArgs},
+			PTY:     &ptyConfig{Size: ptySize{Cols: cols, Rows: rows}},
+			Stdin:   false,
+		})
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+
+		fr := newFrameReader(body)
+		first, err := fr.Next()
+		if err != nil {
+			cancel()
+			_ = body.Close()
+			return nil, fmt.Errorf("read Start first frame: %w", err)
+		}
+		if te := errorTrailer(first); te != nil {
+			cancel()
+			_ = body.Close()
+			return nil, te
+		}
+		ev, err := parseEvent(first)
+		if err != nil {
+			cancel()
+			_ = body.Close()
+			return nil, fmt.Errorf("parse Start first frame: %w", err)
+		}
+		if ev.Event.Start == nil {
+			cancel()
+			_ = body.Close()
+			return nil, fmt.Errorf("start first frame has no pid")
+		}
+		pid := ev.Event.Start.PID
+
+		// The session pump must read from the same frame reader so bytes buffered
+		// after the first frame are not lost.
+		return newSession(pid, streamCtx, cancel, b.client, endpoint, token, host, body, fr), nil
 	}
 
-	fr := newFrameReader(body)
-	first, err := fr.Next()
-	if err != nil {
-		cancel()
-		_ = body.Close()
-		return nil, fmt.Errorf("read Start first frame: %w", err)
+	// envd starts processes with SIGINT ignored. Launch the configured shell
+	// through a small python3 wrapper that restores SIG_DFL first so Ctrl-C
+	// interrupts foreground commands. Images without python3 fall back to
+	// starting the shell directly.
+	wrappedArgs := append([]string{"-c", sigintResetScript, shell}, args...)
+	sess, err := start("python3", wrappedArgs)
+	if err == nil {
+		return sess, nil
 	}
-	if te := errorTrailer(first); te != nil {
-		cancel()
-		_ = body.Close()
-		return nil, te
-	}
-	ev, err := parseEvent(first)
-	if err != nil {
-		cancel()
-		_ = body.Close()
-		return nil, fmt.Errorf("parse Start first frame: %w", err)
-	}
-	if ev.Event.Start == nil {
-		cancel()
-		_ = body.Close()
-		return nil, fmt.Errorf("start first frame has no pid")
-	}
-	pid := ev.Event.Start.PID
-
-	// The session pump must read from the same frame reader so bytes buffered
-	// after the first frame are not lost.
-	return newSession(pid, streamCtx, cancel, b.client, endpoint, token, host, body, fr), nil
+	return start(shell, args)
 }
 
 // Attach is intentionally unsupported this round. envd's Connect RPC can

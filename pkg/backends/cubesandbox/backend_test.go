@@ -20,6 +20,8 @@ package cubesandbox
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -334,5 +336,82 @@ func TestTeardownNoop(t *testing.T) {
 	b, ref := newTestBackend(t, newFakeEnvD())
 	if err := b.Teardown(context.Background(), ref); err != nil {
 		t.Fatalf("Teardown: %v", err)
+	}
+}
+
+func TestOpenResetsInheritedSIGINT(t *testing.T) {
+	f := newFakeEnvD()
+	b, ref := newTestBackend(t, f)
+	ref.Config[RefKeyShell] = "/bin/bash"
+
+	sess, err := b.Open(context.Background(), ref, backends.OpenOptions{Args: []string{"-l"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.startProcesses) != 1 {
+		t.Fatalf("Start requests = %d, want 1", len(f.startProcesses))
+	}
+	proc := f.startProcesses[0].Process
+	if proc.Cmd != "python3" {
+		t.Fatalf("Start cmd = %q, want python3 wrapper", proc.Cmd)
+	}
+	wantArgs := []string{"-c", sigintResetScript, "/bin/bash", "-l"}
+	if len(proc.Args) != len(wantArgs) {
+		t.Fatalf("Start args = %q, want %q", proc.Args, wantArgs)
+	}
+	for i := range wantArgs {
+		if proc.Args[i] != wantArgs[i] {
+			t.Fatalf("Start args[%d] = %q, want %q", i, proc.Args[i], wantArgs[i])
+		}
+	}
+}
+
+func TestOpenFallsBackWithoutPython3(t *testing.T) {
+	var starts []processRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		frames, _ := parseFrames(raw)
+		if len(frames) == 0 {
+			http.Error(w, "bad envelope", http.StatusBadRequest)
+			return
+		}
+		var req processRequest
+		_ = json.Unmarshal(frames[0], &req)
+		starts = append(starts, req)
+		if req.Process.Cmd == "python3" {
+			http.Error(w, "python3 not found", http.StatusNotFound)
+			return
+		}
+		start, _ := envelope(map[string]interface{}{
+			"event": map[string]interface{}{"start": map[string]int{"pid": 79}},
+		})
+		w.Header().Set("Content-Type", "application/connect+json")
+		w.Header().Set("Connect-Protocol-Version", "1")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(start)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	b := New(Config{Endpoint: srv.URL})
+	ref := backends.SandboxRef{Config: map[string]string{RefKeyShell: "/bin/bash"}}
+	sess, err := b.Open(context.Background(), ref, backends.OpenOptions{})
+	if err != nil {
+		t.Fatalf("Open fallback: %v", err)
+	}
+	defer sess.Close()
+	if len(starts) != 2 || starts[0].Process.Cmd != "python3" || starts[1].Process.Cmd != "/bin/bash" {
+		t.Fatalf("Start sequence = %+v, want python3 then /bin/bash", starts)
 	}
 }

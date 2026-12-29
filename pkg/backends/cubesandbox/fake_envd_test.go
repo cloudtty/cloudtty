@@ -42,7 +42,8 @@ type fakeEnvD struct {
 	startPID   int64
 
 	// startFrames are pushed after the start frame on the Start stream.
-	startFrames [][]byte
+	startFrames    [][]byte
+	startProcesses []processRequest // decoded Start request bodies
 
 	inputs  [][]byte // decoded pty bytes from SendInput
 	resizes []ptySize
@@ -175,7 +176,16 @@ func (f *fakeEnvD) handleStartStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if _, rest := parseFrames(raw); len(rest) != 0 {
+	frames, rest := parseFrames(raw)
+	if len(frames) > 0 {
+		var req processRequest
+		if err := json.Unmarshal(frames[0], &req); err == nil {
+			f.mu.Lock()
+			f.startProcesses = append(f.startProcesses, req)
+			f.mu.Unlock()
+		}
+	}
+	if len(rest) != 0 {
 		// Not fatal: just verify the request was an envelope at all by checking
 		// we could parse at least one frame via the tests that assert it.
 		_ = rest
