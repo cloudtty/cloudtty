@@ -119,14 +119,11 @@ func TestDesiredBridgePod(t *testing.T) {
 	if pod.Namespace != "team-a" {
 		t.Fatalf("pod namespace = %q", pod.Namespace)
 	}
-	if got := pod.Labels[constants.WorkerNameLabelKey]; got != pod.Name {
-		t.Fatalf("selector label %s = %q, want %q", constants.WorkerNameLabelKey, got, pod.Name)
-	}
-	if got := pod.Labels[bridgeForLabelKey]; got != "demo" {
-		t.Fatalf("bridge-for label = %q, want demo", got)
-	}
-	if got := pod.Labels["cloudshell.cloudtty.io/uid"]; got != "uid-1234" {
-		t.Fatalf("uid label = %q, want uid-1234", got)
+	// Only the Service selector label should be present. owner-name in
+	// particular would make the worker pool treat the bridge Pod as an idle
+	// worker and potentially delete it.
+	if len(pod.Labels) != 1 || pod.Labels[constants.WorkerNameLabelKey] != pod.Name {
+		t.Fatalf("bridge pod labels = %#v, want only %s=%q", pod.Labels, constants.WorkerNameLabelKey, pod.Name)
 	}
 	if got := pod.Spec.Containers[0].Image; got != defaultBridgeImage {
 		t.Fatalf("image = %q, want default %q", got, defaultBridgeImage)
@@ -149,8 +146,10 @@ func TestDesiredBridgePod(t *testing.T) {
 	if env[bridgeEnvBackendType] != "cubesandbox" {
 		t.Fatalf("backend type env = %q", env[bridgeEnvBackendType])
 	}
-	if env[bridgeEnvSessionKey] != "team-a/demo" {
-		t.Fatalf("session key env = %q", env[bridgeEnvSessionKey])
+	for _, key := range []string{"CLOUDSHELL_SESSION_KEY", "CLOUDSHELL_NAMESPACE", "CLOUDSHELL_NAME"} {
+		if _, ok := env[key]; ok {
+			t.Errorf("unused env %s must not be injected into bridge Pod", key)
+		}
 	}
 
 	var cfg map[string]string
@@ -272,6 +271,9 @@ func TestDesiredBridgeService(t *testing.T) {
 	}
 	if len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Port != constants.DefaultServicePort {
 		t.Fatalf("unexpected service ports: %+v", svc.Spec.Ports)
+	}
+	if len(svc.Labels) != 0 {
+		t.Fatalf("bridge service labels = %#v, want none", svc.Labels)
 	}
 	if !metav1.IsControlledBy(svc, cs) {
 		t.Fatal("bridge service must be owned by the CloudShell CR")

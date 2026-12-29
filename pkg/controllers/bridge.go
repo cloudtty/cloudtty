@@ -47,15 +47,9 @@ const (
 	// process. Deployment charts should pin this explicitly.
 	defaultBridgeImage = "ghcr.io/cloudtty/cloudtty-bridge:latest"
 
-	// bridgeForLabelKey marks a Pod as the bridge helper of a CloudShell.
-	bridgeForLabelKey = "cloudshell.cloudtty.io/bridge-for"
-
 	// Env keys consumed by the bridge process entrypoint.
 	bridgeEnvBackendType = "CLOUDSHELL_BACKEND_TYPE"
 	bridgeEnvBackendCfg  = "CLOUDSHELL_BACKEND_CONFIG"
-	bridgeEnvNamespace   = "CLOUDSHELL_NAMESPACE"
-	bridgeEnvName        = "CLOUDSHELL_NAME"
-	bridgeEnvSessionKey  = "CLOUDSHELL_SESSION_KEY"
 
 	// bridgeConditionType is surfaced on status.conditions for backend errors
 	// (unknown type, invalid config). It is display-only. Kubernetes requires
@@ -167,15 +161,12 @@ func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev
 		image = defaultBridgeImage
 	}
 
+	// Only the Service selector label is needed. In particular, do NOT set
+	// worker.cloudtty.io/owner-name: the pod informer uses its existence as
+	// the filter, and the worker pool treats owner-name="" pods as idle
+	// workers eligible for scale-in/deletion.
 	labels := map[string]string{
-		// Same label the Service selector expects (see ServiceTmplV1).
-		constants.WorkerOwnerLabelKey: "",
-		constants.WorkerNameLabelKey:  bridgePodName(cs),
-		// Marks this Pod as a bridge helper and ties it to its CloudShell.
-		bridgeForLabelKey: cs.Name,
-	}
-	if cs.UID != "" {
-		labels["cloudshell.cloudtty.io/uid"] = string(cs.UID)
+		constants.WorkerNameLabelKey: bridgePodName(cs),
 	}
 
 	pod := &corev1.Pod{
@@ -196,9 +187,6 @@ func (c *Controller) desiredBridgePod(cs *cloudshellv1alpha1.CloudShell) (*corev
 					Env: append([]corev1.EnvVar{
 						{Name: bridgeEnvBackendType, Value: cs.Spec.Backend.Type},
 						{Name: bridgeEnvBackendCfg, Value: string(cfgJSON)},
-						{Name: bridgeEnvNamespace, Value: cs.Namespace},
-						{Name: bridgeEnvName, Value: cs.Name},
-						{Name: bridgeEnvSessionKey, Value: fmt.Sprintf("%s/%s", cs.Namespace, cs.Name)},
 					}, bridgeDefaultEnv()...),
 					Resources: corev1.ResourceRequirements{},
 				},
@@ -275,7 +263,6 @@ func (c *Controller) desiredBridgeService(cs *cloudshellv1alpha1.CloudShell) (*c
 		return nil, fmt.Errorf("decode bridge service manifest: %w", err)
 	}
 	svc := obj.(*corev1.Service)
-	svc.SetLabels(map[string]string{constants.WorkerOwnerLabelKey: cs.Name})
 	if err := ctrlutil.SetControllerReference(cs, svc, c.Scheme); err != nil {
 		return nil, fmt.Errorf("set owner reference on bridge service: %w", err)
 	}

@@ -37,7 +37,9 @@ var (
 
 // Registry maps backend types to implementations and holds live sessions.
 // One CloudShell has one session, keyed by a stable session key (in production
-// the CloudShell UID; in tests an arbitrary id).
+// a fixed key because one bridge process serves one CloudShell; in tests an
+// arbitrary id). The key groups reconnects and takeovers onto the same backend
+// PTY and ring buffer; it does not distinguish multiple CloudShells.
 type Registry struct {
 	mu       sync.RWMutex
 	backends map[string]backends.SandboxBackend

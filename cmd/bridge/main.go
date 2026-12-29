@@ -40,10 +40,12 @@ import (
 const (
 	envBackendType = "CLOUDSHELL_BACKEND_TYPE"
 	envBackendCfg  = "CLOUDSHELL_BACKEND_CONFIG"
-	envNamespace   = "CLOUDSHELL_NAMESPACE"
-	envName        = "CLOUDSHELL_NAME"
-	envSessionKey  = "CLOUDSHELL_SESSION_KEY"
 	envListenAddr  = "BRIDGE_LISTEN_ADDR"
+
+	// One bridge process serves one CloudShell, so every WebSocket connection
+	// shares this single session key. A stable key is what makes reconnect,
+	// takeover and ring-buffer replay attach to the same backend shell.
+	defaultSessionKey = "cloudshell"
 
 	// CubeSandbox deployment knobs. Endpoint/token are defaults: per-sandbox
 	// values in CLOUDSHELL_BACKEND_CONFIG override them via SandboxRef.Config,
@@ -117,21 +119,11 @@ func main() {
 
 // envResolver builds a bridge.Resolver from the env injected by the
 // controller. One bridge Pod serves one CloudShell, so the target is fixed for
-// the process lifetime; the request path is still checked for sanity.
+// the process lifetime; there is no per-request session key or identity.
 func envResolver() bridge.Resolver {
-	typeName := os.Getenv(envBackendType)
-	namespace := os.Getenv(envNamespace)
-	name := os.Getenv(envName)
-	sessionKey := os.Getenv(envSessionKey)
-	if sessionKey == "" {
-		sessionKey = namespace + "/" + name
-	}
-
 	ref := backends.SandboxRef{
-		Backend:   typeName,
-		Namespace: namespace,
-		Name:      name,
-		Config:    parseStringMap(os.Getenv(envBackendCfg)),
+		Backend: os.Getenv(envBackendType),
+		Config:  parseStringMap(os.Getenv(envBackendCfg)),
 	}
 	// Session geometry is decided by the browser (it sends a resize on
 	// connect). The shell comes from backend.config.shell or the deployment
@@ -143,7 +135,7 @@ func envResolver() bridge.Resolver {
 			return bridge.ResolvedTarget{}, fmt.Errorf("backend type is empty")
 		}
 		return bridge.ResolvedTarget{
-			SessionKey: sessionKey,
+			SessionKey: defaultSessionKey,
 			Ref:        ref,
 			Opts:       opts,
 		}, nil
