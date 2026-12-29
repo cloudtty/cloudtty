@@ -19,13 +19,20 @@ limitations under the License.
 package controllers
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	cloudshellv1alpha1 "github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1"
 	"github.com/cloudtty/cloudtty/pkg/constants"
@@ -287,5 +294,82 @@ func TestNeedsBridgeService(t *testing.T) {
 		if got := needsBridgeService(tc.mode); got != tc.want {
 			t.Errorf("needsBridgeService(%q) = %v, want %v", tc.mode, got, tc.want)
 		}
+	}
+}
+
+// routeCleanupClient is a minimal in-memory client for removeBridge cleanup
+// tests: it only implements Get/Delete/Update, which are the calls made by
+// removeBridge, removeCloudshellRoute, and deleteGatewayAPIRoute.
+type routeCleanupClient struct {
+	client.Client
+	objects map[string]client.Object
+}
+
+func objectStoreKey(obj client.Object) string {
+	return fmt.Sprintf("%T/%s", obj, client.ObjectKeyFromObject(obj))
+}
+
+func (c *routeCleanupClient) Get(_ context.Context, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	stored, ok := c.objects[fmt.Sprintf("%T/%s", obj, key)]
+	if !ok {
+		return apierrors.NewNotFound(schema.GroupResource{Resource: "object"}, key.Name)
+	}
+	switch dst := obj.(type) {
+	case *corev1.Pod:
+		*dst = *stored.(*corev1.Pod)
+	case *corev1.Service:
+		*dst = *stored.(*corev1.Service)
+	case *gatewayv1beta1.HTTPRoute:
+		*dst = *stored.(*gatewayv1beta1.HTTPRoute)
+	case *cloudshellv1alpha1.CloudShell:
+		*dst = *stored.(*cloudshellv1alpha1.CloudShell)
+	default:
+		return fmt.Errorf("unsupported object type %T", obj)
+	}
+	return nil
+}
+
+func (c *routeCleanupClient) Delete(_ context.Context, obj client.Object, _ ...client.DeleteOption) error {
+	delete(c.objects, objectStoreKey(obj))
+	return nil
+}
+
+func (c *routeCleanupClient) Update(_ context.Context, obj client.Object, _ ...client.UpdateOption) error {
+	c.objects[objectStoreKey(obj)] = obj.DeepCopyObject().(client.Object)
+	return nil
+}
+
+func TestRemoveBridgeGatewayAPIRoute(t *testing.T) {
+	cs := backendCloudShell()
+	cs.Spec.ExposeMode = cloudshellv1alpha1.ExposureGatewayAPI
+	cs.Finalizers = []string{CloudshellControllerFinalizer}
+	cs.Status.AccessURL = "http://gateway.example/terminal"
+
+	scheme := gclient.NewSchema()
+	route := desiredGatewayAPIRoute(cs, bridgePodName(cs), "gateway-system", "shared-gateway", "https")
+	if err := ctrlutil.SetControllerReference(cs, route, scheme); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: cs.Namespace, Name: bridgePodName(cs)}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: cs.Namespace, Name: bridgeServiceName(cs)}}
+	store := &routeCleanupClient{objects: map[string]client.Object{}}
+	for _, obj := range []client.Object{cs.DeepCopy(), route, pod, svc} {
+		store.objects[objectStoreKey(obj)] = obj
+	}
+	c := &Controller{Client: store, Scheme: scheme}
+
+	if err := c.removeBridge(context.Background(), cs); err != nil {
+		t.Fatalf("removeBridge: %v", err)
+	}
+	for _, obj := range []client.Object{route, pod, svc} {
+		if _, ok := store.objects[objectStoreKey(obj)]; ok {
+			t.Errorf("expected %s to be deleted", objectStoreKey(obj))
+		}
+	}
+	if len(cs.Finalizers) != 0 {
+		t.Errorf("finalizers not removed: %v", cs.Finalizers)
+	}
+	if cs.Status.AccessURL != "" {
+		t.Errorf("gateway route status not cleared: %q", cs.Status.AccessURL)
 	}
 }

@@ -405,14 +405,9 @@ func (c *Controller) removeBridge(ctx context.Context, cs *cloudshellv1alpha1.Cl
 		return err
 	}
 
-	// Remove route resources following the same mode switch as the legacy
-	// path: GatewayAPI uses its own HTTPRoute cleanup, everything else uses
-	// removeCloudshellRoute.
-	if cs.Spec.ExposeMode == cloudshellv1alpha1.ExposureGatewayAPI {
-		if err := c.deleteGatewayAPIRoute(ctx, cs); err != nil {
-			return err
-		}
-	} else if err := c.removeCloudshellRoute(ctx, cs); err != nil {
+	// All exposure modes, including GatewayAPI, are cleaned up by the shared
+	// route switch (which deletes the CloudShell-owned HTTPRoute for GatewayAPI).
+	if err := c.removeCloudshellRoute(ctx, cs); err != nil {
 		return err
 	}
 
