@@ -23,8 +23,12 @@ on:
     branches:
       - main
     paths:
+      - 'cmd/**'
+      - 'pkg/**'
       - 'docker/**'
       - 'html/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/build-image-release.yaml'
     tags:
       - v*
@@ -114,6 +118,22 @@ jobs:
           build-args: |
             VERSION=${{ steps.get_version.outputs.VERSION }}
           tags: ${{ env.REGISTER }}/${{ env.IMAGE_REPO }}/cloudshell-kylin:${{ steps.get_version.outputs.VERSION }}
+          push: ${{ github.event_name != 'pull_request' }}
+          provenance: false
+          github-token: ${{ env.REGISTER_PASSWORD }}
+
+      - name: Build & Pushing bridge image
+        uses: docker/build-push-action@v5.1.0
+        with:
+          context: .
+          file: ${{ env.IMAGE_ROOT_PATH }}/bridge/Dockerfile
+          labels: |-
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          platforms: ${{ env.BUILD_PLATFORM }}
+          build-args: |
+            VERSION=${{ steps.get_version.outputs.VERSION }}
+          tags: ${{ env.REGISTER }}/${{ env.IMAGE_REPO }}/cloudtty-bridge:${{ steps.get_version.outputs.VERSION }}
           push: ${{ github.event_name != 'pull_request' }}
           provenance: false
           github-token: ${{ env.REGISTER_PASSWORD }}
