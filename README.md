@@ -34,6 +34,8 @@ which is covered by cloudtty. You are welcome to try cloudtty :tada:.
 
 3. The container logs can be displayed in real time (scrolling) on a browser web page.
 
+4. Exec into an existing sandbox instance (such as CubeSandbox) from a browser web page. cloudtty only establishes the terminal channel and access route; it does not create, pause, or delete sandboxes.
+
 ## Demo
 
 ![screenshot_gif](https://github.com/cloudtty/cloudtty/raw/main/docs/snapshot.gif)
@@ -189,6 +191,42 @@ For environments that require a domestic (Kylin) OS runtime, the repository ship
     image: ghcr.io/cloudtty/cloudshell-kylin:latest
   ```
 
+## Exec into a Sandbox
+
+cloudtty supports **exec into an existing sandbox from a web browser**. Create a `CloudShell` CR with `spec.backend` set, and cloudtty connects the browser terminal directly to a shell inside the target sandbox. The browser UI is identical to standard CloudShell. Currently supported backend: `cubesandbox`.
+
+This feature is available on the `main` branch and has not yet been included in a formal release. CI automatically builds and pushes `cloudshell-operator:latest` and `cloudtty-bridge:latest` under `ghcr.io/cloudtty`, so use `latest` when installing — **you do not need to build images yourself**:
+
+```shell
+helm install cloudtty ./charts/cloudtty \
+  --namespace cloudtty-system --create-namespace \
+  --set image.tag=latest
+```
+
+Using CubeSandbox as an example, replace `<sandbox-id>` with the target instance ID:
+
+```yaml
+apiVersion: cloudshell.cloudtty.io/v1alpha1
+kind: CloudShell
+metadata:
+  name: cubesandbox-demo
+  namespace: default
+spec:
+  backend:
+    type: cubesandbox
+    config:
+      endpoint: "http://cube-proxy.cube-system.svc:80"
+      sandboxID: "<sandbox-id>"
+      shell: "/bin/bash"
+  exposureMode: NodePort
+```
+
+After creating the CR, get the access address from `status.accessUrl` and open it in your browser to enter the terminal. All exposure modes are supported. Deleting the CloudShell only cleans up the terminal channel and access route; **the sandbox instance is not deleted**.
+
+For full installation and upgrade notes, session behavior, access security, and configuration keys, see the [cloudtty Sandbox Exec User Guide](docs/sandbox/sandbox-exec-user-guide.en.md).
+
+For design and implementation background, see [Design Proposal: Generic Exec Access to Sandboxes (#747)](https://github.com/cloudtty/cloudtty/issues/747) and [Implement CubeSandbox backend adapter and bridge (#757)](https://github.com/cloudtty/cloudtty/issues/757).
+
 ## Advanced Usage Guide
 
 ### Manage Multiple or Remote Clusters
@@ -239,7 +277,7 @@ For more samples refer to [kubectl-node-shell](https://github.com/kvaps/kubectl-
 
 ### More Exposure Modes
 
-Cloudtty provides the following four modes to expose cloudtty services to satisfy different usage scenarios:
+Cloudtty provides the following exposure modes to satisfy different usage scenarios; they also apply to Sandbox exec:
 
 - `ClusterIP`: [Service](https://kubernetes.io/docs/concepts/services-networking/service/) ClusterIP type in a cluster,
   which is suitable for third-party integration of cloudtty server. You can choose a more flexible way to expose your services.
@@ -265,6 +303,10 @@ You can use the field `spec.secretRef.name` to difine where kubeconfig is. Curre
 
 ## Rationale
 
+cloudtty follows one of two paths depending on whether `spec.backend` is set on the CloudShell CR.
+
+**Standard CloudShell (`spec.backend` unset):**
+
 1. Operator creates a job and a service with the same name in the proper namespace.
    If `Ingress` or `VirtualService` is used, it also creates the routing information.
 
@@ -277,7 +319,17 @@ You can use the field `spec.secretRef.name` to difine where kubeconfig is. Curre
 4. When cloudshell is deleted, the corresponding job and service (through 'ownerReference') are automatically deleted.
    If Ingress or VirtualService mode is used, the corresponding routing information will be deleted too.
 
+**Sandbox exec (`spec.backend` set):**
+
+1. Operator creates a dedicated `cloudshell-bridge` Pod and the Service and routing resources required by `exposureMode`. It does not create a Job or manage the sandbox lifecycle.
+
+2. The bridge selects an adapter by `spec.backend.type` and connects the browser terminal directly to a shell inside the sandbox.
+
+3. The access address is written to `status.accessUrl`. When the CloudShell is deleted, the bridge Pod, Service, and routes are cleaned up through `ownerReference` — **the sandbox instance is not deleted**.
+
 ## Developer Guide
+
+The standard CloudShell image is built on ttyd; Sandbox exec uses a separate bridge image (`docker/bridge/Dockerfile.cubesandbox`, built via `docker/bridge/build-cubesandbox.sh`).
 
 ### Run the Operator and Install CRDs
 
@@ -315,6 +367,8 @@ spec:
   commandAction: "kubectl -n kube-system logs -f kube-apiserver-cn-stack"
   once: false
 ```
+
+To debug Sandbox exec locally, replace the CR with the configuration in [Exec into a Sandbox](#exec-into-a-sandbox).
 
 ## License
 

@@ -173,13 +173,11 @@ For other exposure modes, configure `spec.exposureMode` as described above and o
 
 | Key | Required | Default | Description |
 |---|---|---|---|
-| `endpoint` | Yes | None | Base URL of cube-proxy or envd; supports `http://` and `https://`. A bare `host:port` without a scheme gets `http://` prepended automatically |
+| `endpoint` | Yes | None | Base URL of cube-proxy or envd, must be reachable from the bridge Pod; supports `http://` and `https://`. A bare `host:port` without a scheme gets `http://` prepended automatically |
 | `sandboxID` | Yes when using cube-proxy | None | Target CubeSandbox instance ID |
 | `shell` | No | `/bin/sh` | Shell executable started inside the sandbox, e.g. `/bin/bash` |
 | `token` | No | Empty | Traffic token required when the platform enables access restriction; leave empty otherwise |
 | `envdPort` | No | `"49983"` | envd port inside the sandbox; normally no need to change |
-
-`endpoint` must be reachable from the bridge Pod. Prefer an in-cluster Service DNS name; use an external address such as NodePort only when the bridge runs outside the target cluster and needs to reach cube-proxy through it.
 
 ---
 
@@ -192,3 +190,10 @@ kubectl -n default delete cloudshell cubesandbox-demo
 ```
 
 Deletion cleans up the terminal channel and the corresponding access route; **the CubeSandbox instance is not deleted**.
+
+---
+
+## Related Documents
+
+- [Design Proposal: Generic Exec Access to Sandboxes (#747)](https://github.com/cloudtty/cloudtty/issues/747): overall architecture, session contract, and capability model
+- [Implement CubeSandbox backend adapter and bridge (#757)](https://github.com/cloudtty/cloudtty/issues/757): CubeSandbox implementation scope and acceptance criteria

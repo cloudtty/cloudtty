@@ -173,13 +173,12 @@ NodePort 模式下返回的是 `<node-ip>:<node-port>`（不带 `http://` 前缀
 
 | 配置键 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
-| `endpoint` | 是 | 无 | cube-proxy 或 envd 的 base URL，支持 `http://`、`https://`；省略 scheme 的 `host:port` 会自动补 `http://` |
+| `endpoint` | 是 | 无 | cube-proxy 或 envd 的 base URL，需填写 bridge Pod 可访问到的地址，支持 `http://`、`https://`；省略 scheme 的 `host:port` 会自动补 `http://` |
 | `sandboxID` | 使用 cube-proxy 时必填 | 无 | 目标 CubeSandbox 实例 ID |
 | `shell` | 否 | `/bin/sh` | sandbox 内启动的 shell 可执行文件，如 `/bin/bash` |
 | `token` | 否 | 空 | 平台开启访问限制时所需的 traffic token，未开启则留空 |
 | `envdPort` | 否 | `"49983"` | sandbox 内 envd 的端口，一般无需修改 |
 
-`endpoint` 应填 bridge Pod 可访问到的地址，优先使用集群内 Service DNS；只有在 bridge 不在目标集群内、需要通过外部地址访问 cube-proxy 时，才使用 NodePort 等外部地址。
 
 ---
 
@@ -192,3 +191,10 @@ kubectl -n default delete cloudshell cubesandbox-demo
 ```
 
 删除过程会清理终端通道和对应的访问路由，**不会删除 CubeSandbox 实例**。
+
+---
+
+## 相关文档
+
+- [Design Proposal: Generic Exec Access to Sandboxes (#747)](https://github.com/cloudtty/cloudtty/issues/747)：整体架构、会话契约与能力模型
+- [Implement CubeSandbox backend adapter and bridge (#757)](https://github.com/cloudtty/cloudtty/issues/757)：CubeSandbox 实现范围与验收标准
