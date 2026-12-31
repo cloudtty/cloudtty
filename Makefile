@@ -56,6 +56,15 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
 	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
 
+.PHONY: verify-generated
+verify-generated: manifests generate ## Verify that generated files are up to date.
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		echo "Generated files are out of date. Run 'make generate manifests' and commit the changes."; \
+		git status --short; \
+		git diff; \
+		exit 1; \
+	fi
+
 .PHONY: fmt
 fmt: ## Run go fmt against code.
 	go fmt ./...
@@ -162,10 +171,16 @@ codegen:
 build-chart:
 	helm package ./charts/cloudtty --dependency-update --destination .  --app-version $(REVISION)
 
-CONTROLLER_GEN = $(shell go env GOPATH)/bin/controller-gen
+CONTROLLER_TOOLS_VERSION ?= v0.23.0
+CONTROLLER_GEN = $(PROJECT_DIR)/bin/controller-gen/$(CONTROLLER_TOOLS_VERSION)/controller-gen
 .PHONY: controller-gen
-controller-gen: ## Download controller-gen locally if necessary.
-	$(call go-get-tool,$(CONTROLLER_GEN),sigs.k8s.io/controller-tools/cmd/controller-gen@v0.8.0)
+controller-gen: ## Install controller-gen locally if necessary.
+	@if [ ! -x "$(CONTROLLER_GEN)" ]; then \
+		set -e; \
+		echo "Installing controller-gen $(CONTROLLER_TOOLS_VERSION)"; \
+		mkdir -p "$(dir $(CONTROLLER_GEN))"; \
+		GOBIN="$(dir $(CONTROLLER_GEN))" go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION); \
+	fi
 
 KUSTOMIZE = $(shell pwd)/bin/kustomize
 .PHONY: kustomize
