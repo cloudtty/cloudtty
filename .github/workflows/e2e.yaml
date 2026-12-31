@@ -34,12 +34,13 @@ jobs:
 
       - name: Build images
         run: |
-          make docker-build OPERATOR_IMG=ghcr.io/cloudtty/cloudshell-operator:e2e TTY_IMG=ghcr.io/cloudtty/cloudshell:e2e
+          make docker-build OPERATOR_IMG=ghcr.io/cloudtty/cloudshell-operator:e2e TTY_IMG=ghcr.io/cloudtty/cloudshell:e2e BRIDGE_IMG=ghcr.io/cloudtty/cloudtty-bridge:e2e
 
       - name: Load images into kind
         run: |
           kind load docker-image ghcr.io/cloudtty/cloudshell-operator:e2e --name kind
           kind load docker-image ghcr.io/cloudtty/cloudshell:e2e --name kind
+          kind load docker-image ghcr.io/cloudtty/cloudtty-bridge:e2e --name kind
 
       - name: Run E2E tests
         run: |

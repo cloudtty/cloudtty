@@ -72,6 +72,7 @@ export class Xterm extends Component<Props> {
     private resizeOverlay = true;
     private reconnect = true;
     private doReconnect = true;
+    private firstOutput = false;
 
     private startTimestamp: number;
     private endTimestamp: number;
@@ -415,6 +416,9 @@ export class Xterm extends Component<Props> {
             terminal.reset();
             terminal.resize(dims.cols, dims.rows);
             overlayAddon.showOverlay('Reconnected', 300);
+            // A reconnect replay can hit the same first-frame repaint issue as
+            // the initial connection; allow the forced refresh again.
+            this.firstOutput = false;
         } else {
             this.opened = true;
         }
@@ -474,6 +478,20 @@ export class Xterm extends Component<Props> {
         switch (cmd) {
             case Command.OUTPUT:
                 zmodemAddon.consume(data);
+                // Force one repaint on the first OUTPUT frame: replayed output
+                // (e.g. bridge takeover) can arrive before xterm has rendered,
+                // leaving the screen blank until the next keypress.
+                if (!this.firstOutput && data.byteLength > 0) {
+                    this.firstOutput = true;
+                    const { terminal } = this;
+                    if (terminal) {
+                        try {
+                            terminal.refresh(0, Math.max(0, terminal.rows - 1));
+                        } catch {
+                            // ignore
+                        }
+                    }
+                }
                 break;
             case Command.SET_WINDOW_TITLE:
                 this.title = textDecoder.decode(data);

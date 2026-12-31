@@ -59,9 +59,13 @@ var _ = BeforeSuite(func() {
 	By("Building cloudshell image")
 	buildDockerImage(cloudshellImage, "docker/cloudshell/Dockerfile")
 
+	By("Building bridge image")
+	buildDockerImage(bridgeImage, "docker/bridge/Dockerfile")
+
 	By("Loading images into kind cluster")
 	loadImageToKind(operatorImage)
 	loadImageToKind(cloudshellImage)
+	loadImageToKind(bridgeImage)
 
 	By("Installing cloudtty operator via Helm")
 	installOperator()

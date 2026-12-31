@@ -36,6 +36,8 @@ CloudTTY 适用于以下几个场景。
 
 3. 在浏览器网页上能够滚动展示容器日志的场景。
 
+4. 在浏览器网页上 exec 进入已有的 sandbox 实例（如 CubeSandbox）的场景。CloudTTY 只负责建立终端通道和访问路由，不负责创建、暂停或删除 sandbox。
+
 CloudTTY 的网页终端使用效果如下：
 
 ![screenshot_gif](https://github.com/cloudtty/cloudtty/raw/main/docs/snapshot.gif)
@@ -160,6 +162,42 @@ CloudTTY 的入门比较简单，请参照以下步骤进行安装和使用。
     image: ghcr.io/cloudtty/cloudshell-kylin:latest
   ```
 
+## 进入 Sandbox（Sandbox Exec）
+
+CloudTTY 支持从浏览器 **exec 进入已有 sandbox**，创建 `CloudShell` CR 并指定 `spec.backend` 即可，浏览器界面与标准 CloudShell 一致。当前支持 `cubesandbox` backend。
+
+该能力已在 `main` 分支提供，尚未发布正式版本；CI 会自动构建并推送 `ghcr.io/cloudtty` 下的 `cloudshell-operator:latest` 和 `cloudtty-bridge:latest`，安装时使用 `latest` 即可，无需自行构建镜像：
+
+```shell
+helm install cloudtty ./charts/cloudtty \
+  --namespace cloudtty-system --create-namespace \
+  --set image.tag=latest
+```
+
+以 CubeSandbox 为例，把 `<sandbox-id>` 替换为目标实例 ID：
+
+```yaml
+apiVersion: cloudshell.cloudtty.io/v1alpha1
+kind: CloudShell
+metadata:
+  name: cubesandbox-demo
+  namespace: default
+spec:
+  backend:
+    type: cubesandbox
+    config:
+      endpoint: "http://cube-proxy.cube-system.svc:80"
+      sandboxID: "<sandbox-id>"
+      shell: "/bin/bash"
+  exposureMode: NodePort
+```
+
+创建后从 `status.accessUrl` 获取访问地址，在浏览器打开即可进入终端。`NodePort`、`ClusterIP`、`Ingress`、`VirtualService`、`GatewayAPI` 五种暴露方式均支持。删除 CloudShell 只会清理终端通道与访问路由，**不会删除 sandbox 实例**。
+
+完整安装升级说明、会话行为、访问安全与配置项见 [cloudtty Sandbox Exec 使用指南](docs/sandbox/sandbox-exec-user-guide.md)。
+
+设计与实现背景见 [Design Proposal: Generic Exec Access to Sandboxes (#747)](https://github.com/cloudtty/cloudtty/issues/747) 和 [Implement CubeSandbox backend adapter and bridge (#757)](https://github.com/cloudtty/cloudtty/issues/757)。
+
 ## 进阶用法
 
 ### 进阶 1：用 CloudTTY 访问其他集群
@@ -218,7 +256,7 @@ spec:
 
 ### 进阶 3：修改服务暴露方式
 
-CloudTTY 提供了以下 5 种服务暴露模式以满足不同的使用场景：
+CloudTTY 提供了以下 5 种服务暴露模式以满足不同的使用场景，对 Sandbox exec 方式同样适用：
 
 * `ClusterIP`：在集群中创建 ClusterIP 类型的 [Service](https://kubernetes.io/zh-cn/docs/concepts/services-networking/service/) 资源。
   适用于第三方集成 CloudTTY 服务，用户可以选择更加灵活的方式来暴露自己的服务。
@@ -269,7 +307,9 @@ AllowSecretStoreKubeconfig：使用 secret 的方式存储 kubeconfig 文件，�
 
 ### 工作原理
 
-CloudTTY 的工作原理如下：
+CloudTTY 根据 CloudShell CR 是否设置了 `spec.backend`，走两条路径：
+
+**标准 CloudShell（未设置 `spec.backend`）：**
 
 1. Operator 会在对应的命名空间（Namespace）下创建同名的 `job` 和 `service`。
    如果使用 Ingress 或者 VirtualService 模式，还会创建对应的路由信息。
@@ -283,11 +323,19 @@ CloudTTY 的工作原理如下：
 4. 当 cloudshell 被删除时，会自动删除对应的 Job 和 Service (通过 `ownerReference`)。
    如果使用 Ingress 或者 VirtualService 模式时，还会删除对应的路由信息。
 
+**Sandbox exec（设置了 `spec.backend`）：**
+
+1. Operator 创建专用的 `cloudshell-bridge` Pod，并按 `exposureMode` 创建对应的 Service 与访问路由；不创建 Job，也不管理 sandbox 的生命周期。
+
+2. bridge 按 `spec.backend.type` 选择对应的 adapter，把浏览器终端直接接到 sandbox 内的 shell。
+
+3. 访问点写入 `status.accessUrl`；删除 CloudShell 时，bridge Pod、Service 和路由通过 `ownerReference` 一并清理，**不会删除 sandbox 实例**。
+
 ## 开发者模式
 
 CloudTTY 还提供了开发者模式。
 
-1. 运行 Operator 并安装 CRD。由开发者进行编译执行（建议普通用户使用上述 [Helm 安装](#快速上手)）。
+1. 运行 Operator 并安装 CRD。由开发者进行编译执行（建议普通用户使用上述 [Helm 安装](#快速入门步骤)）。
 
    1. 安装 CRD
 
@@ -311,9 +359,11 @@ CloudTTY 还提供了开发者模式。
      once: false
    ```
 
+   调试 Sandbox exec 时，把 CR 换成[进入 Sandbox](#进入-sandboxsandbox-exec)一节的配置即可。
+
 ### 开发指南
 
-基于 kubebuilder 框架开发；以 ttyd 为基础构建镜像。
+基于 kubebuilder 框架开发；标准 CloudShell 以 ttyd 为基础构建镜像，Sandbox exec 使用独立的 bridge 镜像（`docker/bridge/Dockerfile.cubesandbox`，构建脚本为 `docker/bridge/build-cubesandbox.sh`）。
 
 1. 初始化框架，初始化 kubebuilder 项目。
 
