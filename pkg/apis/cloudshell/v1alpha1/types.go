@@ -237,6 +237,8 @@ type CloudShellStatus struct {
 
 	// Conditions reports the observed state of externally managed resources.
 	// +optional
+	// +listType=map
+	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
