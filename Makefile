@@ -11,7 +11,7 @@ TTY_IMG ?= ghcr.io/cloudtty/cloudshell:$(REVISION)
 KYLIN_TTY_IMG ?= ghcr.io/cloudtty/cloudshell-kylin:$(REVISION)
 
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION = 1.23
+ENVTEST_K8S_VERSION = 1.37
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -57,9 +57,9 @@ generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and
 	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
 
 .PHONY: verify-generated
-verify-generated: manifests generate ## Verify that generated files are up to date.
+verify-generated: manifests generate verify-codegen ## Verify that generated files are up to date.
 	@if [ -n "$$(git status --porcelain)" ]; then \
-		echo "Generated files are out of date. Run 'make generate manifests' and commit the changes."; \
+		echo "Generated files are out of date. Run 'make generate manifests codegen' and commit the changes."; \
 		git status --short; \
 		git diff; \
 		exit 1; \
@@ -166,6 +166,10 @@ undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/confi
 .PHONY: codegen
 codegen:
 	./hack/update-codegen.sh
+
+.PHONY: verify-codegen
+verify-codegen: ## Verify that generated client code is up to date.
+	bash hack/verify-codegen.sh
 
 .PHONY: build-chart
 build-chart:

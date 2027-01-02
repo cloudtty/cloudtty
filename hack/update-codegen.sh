@@ -9,47 +9,24 @@ set -ex
 REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "${REPO_ROOT}"
 
-echo "Generating with deepcopy-gen"
-GO111MODULE=on go install k8s.io/code-generator/cmd/deepcopy-gen
-export GOPATH=$(go env GOPATH | awk -F ':' '{print $1}')
-export PATH=$PATH:$GOPATH/bin
+CODEGEN_VERSION=$(go list -mod=mod -m -f '{{.Version}}' k8s.io/code-generator)
+export GOBIN="${REPO_ROOT}/bin/code-generator/${CODEGEN_VERSION}"
+export KUBE_CODEGEN_TAG="${CODEGEN_VERSION}"
+mkdir -p "${GOBIN}"
 
-deepcopy-gen \
-  --go-header-file hack/boilerplate.go.txt \
-  --input-dirs=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --output-package=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --output-file-base=zz_generated.deepcopy \
-  
+source "${REPO_ROOT}/vendor/k8s.io/code-generator/kube_codegen.sh"
+
 echo "Generating with register-gen"
-GO111MODULE=on go install k8s.io/code-generator/cmd/register-gen
-register-gen \
-  --go-header-file hack/boilerplate.go.txt \
-  --input-dirs=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --output-package=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --output-file-base=zz_generated.register \
+GO111MODULE=on go install "k8s.io/code-generator/cmd/register-gen@${CODEGEN_VERSION}"
+rm -f "${REPO_ROOT}/pkg/apis/cloudshell/v1alpha1/register.go"
+"${GOBIN}/register-gen" \
+  --go-header-file "${REPO_ROOT}/hack/boilerplate.go.txt" \
+  --output-file register.go \
+  github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1
 
-echo "Generating with client-gen"
-GO111MODULE=on go install k8s.io/code-generator/cmd/client-gen
-client-gen \
-  --go-header-file hack/boilerplate.go.txt \
-  --input-base="" \
-  --input=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --output-package=github.com/cloudtty/cloudtty/pkg/generated/clientset \
-  --clientset-name=versioned \
-
-echo "Generating with lister-gen"
-GO111MODULE=on go install k8s.io/code-generator/cmd/lister-gen
-lister-gen \
-  --go-header-file hack/boilerplate.go.txt \
-  --input-dirs=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --output-package=github.com/cloudtty/cloudtty/pkg/generated/listers \
-
-echo "Generating with informer-gen"
-GO111MODULE=on go install k8s.io/code-generator/cmd/informer-gen
-informer-gen \
-  --go-header-file hack/boilerplate.go.txt \
-  --input-dirs=github.com/cloudtty/cloudtty/pkg/apis/cloudshell/v1alpha1 \
-  --versioned-clientset-package=github.com/cloudtty/cloudtty/pkg/generated/clientset/versioned \
-  --listers-package=github.com/cloudtty/cloudtty/pkg/generated/listers \
-  --output-package=github.com/cloudtty/cloudtty/pkg/generated/informers \
-
+kube::codegen::gen_client \
+  --with-watch \
+  --output-dir "${REPO_ROOT}/pkg/generated" \
+  --output-pkg "github.com/cloudtty/cloudtty/pkg/generated" \
+  --boilerplate "${REPO_ROOT}/hack/boilerplate.go.txt" \
+  "${REPO_ROOT}/pkg/apis"

@@ -97,7 +97,7 @@ type Controller struct {
 	Scheme           *runtime.Scheme
 	workerPool       *worerkpool.WorkerPool
 
-	queue                workqueue.RateLimitingInterface
+	queue                workqueue.TypedRateLimitingInterface[string]
 	cloudshellInformer   cache.SharedIndexInformer
 	lister               cloudshellisters.CloudShellLister
 	podInformer          cache.SharedIndexInformer
@@ -129,8 +129,8 @@ func New(client client.Client, kubeClient kubernetes.Interface, cloudshellClient
 		config:           config,
 		Scheme:           gclient.NewSchema(),
 		workerPool:       wp,
-		queue: workqueue.NewRateLimitingQueue(
-			workqueue.NewItemExponentialFailureRateLimiter(DefaultCloudShellBackOff, MaxCloudShellBackOff),
+		queue: workqueue.NewTypedRateLimitingQueue[string](
+			workqueue.NewTypedItemExponentialFailureRateLimiter[string](DefaultCloudShellBackOff, MaxCloudShellBackOff),
 		),
 
 		cloudshellInformer:         cloudshellInformer.Informer(),
@@ -251,7 +251,7 @@ func (c *Controller) enqueueCloudshellForGatewayRoute(obj interface{}) {
 	}
 
 	owner := metav1.GetControllerOf(route)
-	if owner == nil || owner.Kind != "CloudShell" || owner.APIVersion != cloudshellv1alpha1.SchemeGroupVersion.String() {
+	if owner == nil || owner.Kind != "CloudShell" || owner.APIVersion != cloudshellv1alpha1.GroupVersion.String() {
 		return
 	}
 	c.queue.Add(fmt.Sprintf("%s/%s", route.Namespace, owner.Name))
@@ -265,7 +265,7 @@ func (c *Controller) processNextItem() bool {
 	defer c.queue.Done(key)
 
 	// main reconcile logic
-	requeueAfter, err := c.syncHandler(context.TODO(), key.(string))
+	requeueAfter, err := c.syncHandler(context.TODO(), key)
 	switch {
 	case err != nil:
 		utilruntime.HandleError(fmt.Errorf("sync %q failed with %v", key, err))
