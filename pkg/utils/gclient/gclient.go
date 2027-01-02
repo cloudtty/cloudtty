@@ -37,7 +37,7 @@ func init() {
 	_ = scheme.AddToScheme(aggregatedScheme)
 	utilruntime.Must(batchv1.AddToScheme(aggregatedScheme))
 	utilruntime.Must(corev1.AddToScheme(aggregatedScheme))
-	utilruntime.Must(cloudshellv1alpha1.AddToScheme(aggregatedScheme))
+	utilruntime.Must(cloudshellv1alpha1.Install(aggregatedScheme))
 	utilruntime.Must(istionetworkingv1beta1.AddToScheme(aggregatedScheme))
 	utilruntime.Must(gatewayv1beta1.AddToScheme(aggregatedScheme))
 }

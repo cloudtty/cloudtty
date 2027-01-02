@@ -24,6 +24,10 @@ import (
 	"github.com/cloudtty/cloudtty/pkg/constants"
 )
 
+func init() {
+	localSchemeBuilder.Register(addDefaultingFuncs)
+}
+
 func addDefaultingFuncs(scheme *runtime.Scheme) error {
 	return RegisterDefaults(scheme)
 }
